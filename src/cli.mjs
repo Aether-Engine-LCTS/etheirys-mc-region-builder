@@ -3,10 +3,12 @@
 //   node src/cli.mjs build-datapack --out <dir> [--era <eraId>]
 //   node src/cli.mjs build-region --dimension <dim> --region <regionId> --radius <chunks> --out <dir> [--era <eraId>]
 //   node src/cli.mjs build-world-save --out <dir> [--era <eraId>] [--regions <comma-separated-ids|hubs>] [--radius <chunks>]
+//   node src/cli.mjs build-bedrock-pack --out <dir> [--era <eraId>]
 import { resolve } from "node:path";
 import { loadEtheirysContext } from "./loaders.mjs";
 import { buildDatapack } from "./datapack.mjs";
 import { buildRegion, buildWorldSave, DEFAULT_HUB_REGIONS } from "./world-builder.mjs";
+import { buildBedrockPack } from "./bedrock.mjs";
 
 function parseArgs(argv) {
   const cmd = argv[0];
@@ -34,6 +36,7 @@ Commands:
   build-datapack   --out <dir> [--era <eraId>]
   build-region     --dimension <dim> --region <regionId> --radius <chunks> --out <dir> [--era <eraId>]
   build-world-save --out <dir> [--era <eraId>] [--regions <comma-separated-ids|hubs>] [--radius <chunks>]
+  build-bedrock-pack --out <dir> [--era <eraId>]
 
 Global options:
   --world-source <dir>   Path to etheirys-world-source (default: ../etheirys-world-source)
@@ -109,6 +112,12 @@ async function main() {
         2
       )
     );
+    return;
+  }
+
+  if (cmd === "build-bedrock-pack") {
+    const res = buildBedrockPack(ctx, outDir);
+    console.log(JSON.stringify(res, null, 2));
     return;
   }
 

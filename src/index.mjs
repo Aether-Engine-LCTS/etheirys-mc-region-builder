@@ -42,3 +42,12 @@ export {
   buildRegion,
   buildWorldSave,
 } from "./world-builder.mjs";
+export {
+  BEDROCK_PACK_VERSION,
+  BEDROCK_MIN_ENGINE_VERSION,
+  deterministicUuid,
+  isValidUuid,
+  buildBedrockManifest,
+  buildPackIconPng,
+  buildBedrockPack,
+} from "./bedrock.mjs";

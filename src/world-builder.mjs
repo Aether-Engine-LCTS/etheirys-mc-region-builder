@@ -27,6 +27,11 @@ export const DEFAULT_HUB_REGIONS = [
   "fell_court_of_troia",
   "mare_lamentorum",
   "ultima_thule",
+  // Added for v0.1.0: Mhach Void egress, Gold Saucer, and Leap of Faith / GATE parkour sites
+  "weeping_city_of_mhach",
+  "manderville_gold_saucer",
+  "floating_city_of_nym",
+  "sylphlands",
 ];
 
 /** Map an Etheirys dimension ID to its region folder inside a Java Edition world save. */
