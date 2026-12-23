@@ -45,9 +45,18 @@ export {
 export {
   BEDROCK_PACK_VERSION,
   BEDROCK_MIN_ENGINE_VERSION,
+  BEDROCK_DIMENSION_FORMAT_VERSION,
+  BEDROCK_SCRIPT_SERVER_VERSION,
+  BEDROCK_CUSTOM_DIMENSIONS,
+  mapBedrockRuntimeDimension,
+  isCustomBedrockDimension,
+  buildBedrockDimensionJson,
+  buildBedrockScriptMain,
   deterministicUuid,
   isValidUuid,
   buildBedrockManifest,
+  buildBedrockResourceManifest,
+  buildBedrockLang,
   buildPackIconPng,
   buildBedrockPack,
 } from "./bedrock.mjs";

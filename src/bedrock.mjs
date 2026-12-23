@@ -1,39 +1,112 @@
-// Native Minecraft Bedrock Edition add-on generator for Etheirys (v0.1.1: paired behavior + resource pack).
+// Native Minecraft Bedrock Edition add-on generator for Etheirys (v0.2.0: native custom dimensions + Script API).
 // Writes two sibling folders into outDir:
-//   etheirys_bp/  behavior pack: manifest (depends on etheirys_rp), functions/visit, build, gateways, era, tick
-//   etheirys_rp/  resource pack: manifest, pack_icon.png, texts/languages.json, texts/en_US.lang
+//   etheirys_bp/  behavior pack:
+//     - manifest.json (format_version 2, data + script modules, @minecraft/server beta + etheirys_rp [0,2,0])
+//     - dimensions/etheirys_{first,thirteenth,mare_lamentorum,ultima_thule}.json (Bedrock 26.x format_version 1.26.70)
+//     - scripts/main.js (@minecraft/server native dimension router, safety platform, ticking area & terrain stamper)
+//     - functions/visit, build, gateways, era, help, tick, build_dispatch, etheirys_init
+//   etheirys_rp/  resource pack:
+//     - manifest.json ([0, 2, 0]), pack_icon.png, texts/languages.json, texts/en_US.lang
 // Zip both folders together (at the zip root) as .mcaddon to import both in one shot.
-// Emits a standards-compliant Bedrock behavior pack (manifest format_version 2) from
-// etheirys-atlas-data + etheirys-world-source:
-//   - manifest.json (deterministic UUIDs, min_engine_version 1.21.0)
-//   - pack_icon.png (tiny valid PNG)
-//   - functions/visit/<region_id>.mcfunction   (all atlas regions)
-//   - functions/gateways/<gateway_id>.mcfunction (all atlas gateways)
-//   - functions/era/<era_id>.mcfunction       (all 8 Eras)
-//   - functions/help.mcfunction
-//   - functions/tick.json + functions/etheirys_init.mcfunction (one-time setup)
-//
-// Bedrock command syntax only: no Java-only "execute in <dimension>" clauses, because native
-// Bedrock has 3 fixed dimensions (Overworld, Nether, The End). Regions and gateway endpoints in
-// The First, The Thirteenth, Mare Lamentorum and Ultima Thule are teleported to their atlas
-// coordinates inside the Overworld, with a chat note pointing to the Geyser cross-play bundle.
 import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { renderBedrockScriptMain } from "./bedrock-script.mjs";
 import {
   buildOwnerOf,
   buildRegionFunction,
   computeOverlapPlan,
   regionNumericIds,
-  regionSurfaceY,
   arrivalSurfaceY,
 } from "./bedrock-terrain.mjs";
 
-export const BEDROCK_PACK_VERSION = [0, 1, 1];
+export const BEDROCK_PACK_VERSION = [0, 2, 0];
 export const BEDROCK_BUILD_DELAY_TICKS = 20;
-export const BEDROCK_MIN_ENGINE_VERSION = [1, 21, 0];
+export const BEDROCK_MIN_ENGINE_VERSION = [1, 21, 120];
+export const BEDROCK_DIMENSION_FORMAT_VERSION = "1.26.70";
+export const BEDROCK_SCRIPT_SERVER_VERSION = "beta";
+
+/**
+ * Native Bedrock 26.x custom dimensions (BP/dimensions/*.json).
+ * The Source maps to minecraft:overworld so players spawn directly on Etheirys.
+ * Verified against https://wiki.bedrock.dev/world-generation/dimensions.html:
+ *   - format_version: "1.26.70"
+ *   - minecraft:generation.generator_type: "void"
+ *   - minecraft:dimension_height: min_y in [-512, 512], height_range in [16, 1024] multiple of 16, min_y + height_range <= 512
+ *   - minecraft:default_biome.biome: valid Bedrock biome id
+ */
+export const BEDROCK_CUSTOM_DIMENSIONS = [
+  {
+    id: "etheirys:first",
+    file: "etheirys_first.json",
+    name: "The First (Norvrandt)",
+    min_y: -64,
+    height_range: 384,
+    default_biome: "minecraft:plains",
+  },
+  {
+    id: "etheirys:thirteenth",
+    file: "etheirys_thirteenth.json",
+    name: "The Thirteenth (The Void)",
+    min_y: -64,
+    height_range: 384,
+    default_biome: "minecraft:basalt_deltas",
+  },
+  {
+    id: "etheirys:mare_lamentorum",
+    file: "etheirys_mare_lamentorum.json",
+    name: "Mare Lamentorum (The Moon)",
+    min_y: -64,
+    height_range: 576, // top = 512 (full Bedrock 26.x ceiling)
+    default_biome: "minecraft:the_end",
+  },
+  {
+    id: "etheirys:ultima_thule",
+    file: "etheirys_ultima_thule.json",
+    name: "Ultima Thule (Deep Space)",
+    min_y: -64,
+    height_range: 576, // top = 512 (full Bedrock 26.x ceiling)
+    default_biome: "minecraft:the_end",
+  },
+];
+
+const CUSTOM_DIM_IDS = new Set(BEDROCK_CUSTOM_DIMENSIONS.map((d) => d.id));
+
+export function mapBedrockRuntimeDimension(dimId) {
+  if (dimId === "etheirys:source") return "minecraft:overworld";
+  if (CUSTOM_DIM_IDS.has(dimId)) return dimId;
+  return "minecraft:overworld";
+}
+
+export function isCustomBedrockDimension(dimId) {
+  return CUSTOM_DIM_IDS.has(dimId);
+}
+
+/** Build one BP/dimensions/<file>.json object matching the Bedrock 26.x schema. */
+export function buildBedrockDimensionJson(spec) {
+  return {
+    format_version: BEDROCK_DIMENSION_FORMAT_VERSION,
+    "minecraft:dimension": {
+      description: {
+        identifier: spec.id,
+      },
+      components: {
+        "minecraft:generation": {
+          generator_type: "void",
+        },
+        "minecraft:dimension_height": {
+          min_y: spec.min_y,
+          height_range: spec.height_range,
+        },
+        "minecraft:default_biome": {
+          biome: spec.default_biome,
+        },
+      },
+    },
+  };
+}
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -52,7 +125,6 @@ export function isValidUuid(s) {
 }
 
 export function buildBedrockManifest(ctx) {
-  const atlas = ctx.atlas;
   return {
     format_version: 2,
     header: {
@@ -68,6 +140,13 @@ export function buildBedrockManifest(ctx) {
         uuid: deterministicUuid("bedrock-behavior-pack/data-module"),
         version: BEDROCK_PACK_VERSION,
       },
+      {
+        type: "script",
+        language: "javascript",
+        uuid: deterministicUuid("bedrock-behavior-pack/script-module"),
+        version: BEDROCK_PACK_VERSION,
+        entry: "scripts/main.js",
+      },
     ],
     metadata: {
       authors: ["Glasswing", "Aether-Engine-LCTS"],
@@ -77,6 +156,10 @@ export function buildBedrockManifest(ctx) {
       {
         uuid: deterministicUuid("bedrock-resource-pack/header"),
         version: BEDROCK_PACK_VERSION,
+      },
+      {
+        module_name: "@minecraft/server",
+        version: BEDROCK_SCRIPT_SERVER_VERSION,
       },
     ],
   };
@@ -114,14 +197,23 @@ function langEscape(s) {
 /** texts/en_US.lang for the resource pack: pack name/description + region & gateway strings. */
 export function buildBedrockLang(ctx) {
   const atlas = ctx.atlas;
+  const ver = BEDROCK_PACK_VERSION.join(".");
   const lines = [
-    "## Etheirys World Explorer (Bedrock) v0.1.1 - resource pack strings",
-    "pack.name=Etheirys World Explorer (Bedrock) v0.1.1",
-    "pack.description=Etheirys full-world explorer: " + atlas.regions.length + " regions, " + atlas.gateways.length + " dimensional gateways, " + atlas.eras.length + " Time-Travel Eras, with on-arrival terrain for every region. Built from etheirys-atlas-data + etheirys-world-source.",
+    "## Etheirys World Explorer (Bedrock) v" + ver + " - resource pack strings",
+    "pack.name=Etheirys World Explorer (Bedrock) v" + ver,
+    "pack.description=Etheirys full-world explorer: 5 native Bedrock dimensions (Source, First, Thirteenth, Mare Lamentorum, Ultima Thule), " +
+      atlas.regions.length +
+      " regions, " +
+      atlas.gateways.length +
+      " dimensional gateways, and " +
+      atlas.eras.length +
+      " Time-Travel Eras with on-arrival terrain. Enable Beta APIs in Experiments.",
     "",
     "## Dimensions",
   ];
-  for (const d of atlas.dimensions || []) lines.push("etheirys.dimension." + d.id.replace(/^etheirys:/, "") + "=" + langEscape(d.name || d.id));
+  for (const d of atlas.dimensions || []) {
+    lines.push("etheirys.dimension." + d.id.replace(/^etheirys:/, "") + "=" + langEscape(d.name || d.id));
+  }
   lines.push("", "## Regions");
   for (const r of atlas.regions) lines.push("etheirys.region." + r.id + "=" + langEscape(r.name));
   lines.push("", "## Dimensional gateways");
@@ -204,7 +296,6 @@ function bedrockText(parts) {
 }
 
 function clampY(y) {
-  // Bedrock Overworld build range is Y -64..319 (1.18+).
   return Math.min(315, Math.max(-60, Math.round(y)));
 }
 
@@ -212,13 +303,6 @@ function dimensionName(atlas, dimId) {
   const dims = Array.isArray(atlas.dimensions) ? atlas.dimensions : [];
   const hit = dims.find((d) => d.id === dimId);
   return hit?.name || dimId;
-}
-
-const GEYSER_NOTE =
-  "Native Bedrock has 3 fixed dimensions (Overworld, Nether, The End), so this atlas position was placed in the Overworld. Full 5-dimension Etheirys terrain on Bedrock uses the Geyser cross-play bundle (Paper + GeyserMC + Floodgate).";
-
-function isSource(dimId) {
-  return dimId === "etheirys:source";
 }
 
 function eraIndexMap(eras) {
@@ -246,11 +330,23 @@ function arrivalLines(n, prefix = "") {
 
 function makeVisitFunction(atlas, r, info, plan) {
   const x = Math.round(r.center.x);
-  const y = arrivalSurfaceY(atlas, plan, r) + 2;
+  const y = arrivalSurfaceY(atlas, plan, r) + (r.id === "copperbell_mines" ? 1 : 2);
   const z = Math.round(r.center.z);
   const dimLabel = dimensionName(atlas, r.dimension);
+  const runtimeDim = mapBedrockRuntimeDimension(r.dimension);
+
+  if (isCustomBedrockDimension(runtimeDim)) {
+    // Native Bedrock custom dimension: route through @minecraft/server Script API
+    // so the player enters the real separate Shard dimension with zero Overworld collision.
+    return [
+      "# Visit " + r.name + " (" + r.expansion + " - native dimension " + runtimeDim + ") [region #" + info.n + "]",
+      "scriptevent etheirys:visit " + r.id,
+      "",
+    ].join("\n");
+  }
+
   const lines = [
-    "# Visit " + r.name + " (" + r.expansion + " - " + r.dimension + ") [region #" + info.n + "]",
+    "# Visit " + r.name + " (" + r.expansion + " - " + r.dimension + " -> " + runtimeDim + ") [region #" + info.n + "]",
     "tp @s " + x + " " + y + " " + z,
     "titleraw @s title " + bedrockText([{ text: "§6" + r.name }]),
     "titleraw @s subtitle " + bedrockText([{ text: "§e" + r.expansion + " §7| §b" + dimLabel }]),
@@ -261,12 +357,13 @@ function makeVisitFunction(atlas, r, info, plan) {
     "tellraw @s " + bedrockText([
       { text: "§7[Etheirys] Terrain for " + r.name + " materializes in 1 second, once the chunks around you have loaded (built once; your own edits are kept)." },
     ]),
+    "# If called while standing inside a custom Shard dimension, return cleanly to minecraft:overworld",
+    "scriptevent etheirys:visit " + r.id + " cross_only",
   ];
-  if (!isSource(r.dimension)) {
-    lines.push("tellraw @s " + bedrockText([{ text: "§d[Etheirys] " + dimLabel + ": " + GEYSER_NOTE }]));
-  }
-  if (info.cross && info.cross.length) {
-    lines.push("tellraw @s " + bedrockText([{ text: "§8[Etheirys] Native Bedrock has one Overworld: this spot is shared with " + info.cross.join(", ") + ". Visiting one of those re-stamps this spot." }]));
+  if (r.dimension !== "etheirys:source") {
+    lines.push("tellraw @s " + bedrockText([
+      { text: "§d[Etheirys] " + dimLabel + " is a reserved Shard currently staged in the Overworld." },
+    ]));
   }
   lines.push("");
   return lines.join("\n");
@@ -275,11 +372,30 @@ function makeVisitFunction(atlas, r, info, plan) {
 function makeGatewayFunction(atlas, gw, eraMap, arrival = null) {
   const minEraIdx = minEraIndexForGateway(gw, eraMap);
   const tx = Math.round(gw.to.x);
-  const ty = clampY((gw.to.y ?? 80) + 1);
+  const ty = arrival ? arrival.y : clampY((gw.to.y ?? 80) + 1);
   const tz = Math.round(gw.to.z);
   const toDim = dimensionName(atlas, gw.to.dimension);
   const fromDim = dimensionName(atlas, gw.from.dimension);
-  const crossesDimensions = gw.to.dimension !== "etheirys:source";
+  const targetRuntimeDim = mapBedrockRuntimeDimension(gw.to.dimension);
+
+  if (isCustomBedrockDimension(targetRuntimeDim)) {
+    const lines = [
+      `# Gateway: ${gw.id} (native custom dimension -> ${targetRuntimeDim})`,
+      `# ${gw.name}`,
+      `# Active from era index >= ${minEraIdx} (${(gw.eras || []).join(", ")})`,
+      "scoreboard objectives add etheirys_era dummy",
+      `execute as @s[scores={etheirys_era=..${minEraIdx - 1}}] run tellraw @s ${bedrockText([
+        { text: `§7[Etheirys] Gateway '${gw.id}' is sealed in your current Era (requires era >= ${minEraIdx}). Use /function era/<era_id> first.` },
+      ])}`,
+      `execute as @s[scores={etheirys_era=${minEraIdx}..}] run scriptevent etheirys:gateway ${gw.id}`,
+    ];
+    if (gw.bidirectional) {
+      lines.push(`# Return trip: /function gateways/${gw.id}_return (returns to ${gw.from.region ?? "origin"})`);
+    }
+    lines.push("");
+    return { text: lines.join("\n"), hasReturn: Boolean(gw.bidirectional) };
+  }
+
   const lines = [
     `# Gateway: ${gw.id}`,
     `# ${gw.name}`,
@@ -288,7 +404,7 @@ function makeGatewayFunction(atlas, gw, eraMap, arrival = null) {
     `execute as @s[scores={etheirys_era=..${minEraIdx - 1}}] run tellraw @s ${bedrockText([
       { text: `§7[Etheirys] Gateway '${gw.id}' is sealed in your current Era (requires era >= ${minEraIdx}). Use /function era/<era_id> first.` },
     ])}`,
-    `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tp @s ${tx} ${arrival ? arrival.y : ty} ${tz}`,
+    `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tp @s ${tx} ${ty} ${tz}`,
     ...(arrival ? arrivalLines(arrival.n, `execute as @s[scores={etheirys_era=${minEraIdx}..}] run `) : []),
     `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tellraw @s ${bedrockText([
       {
@@ -303,18 +419,10 @@ function makeGatewayFunction(atlas, gw, eraMap, arrival = null) {
     `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tellraw @s ${bedrockText([
       { text: `§7  Lore: ${gw.storyline_source ?? "See the Etheirys gateway registry."}` },
     ])}`,
+    `execute as @s[scores={etheirys_era=${minEraIdx}..}] run scriptevent etheirys:gateway ${gw.id} cross_only`,
   ];
-  if (crossesDimensions) {
-    lines.push(
-      `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tellraw @s ${bedrockText([
-        { text: `§d  Note: destination is in ${toDim}. ${GEYSER_NOTE}` },
-      ])}`
-    );
-  }
   if (gw.bidirectional) {
-    lines.push(
-      `# Return trip: /function gateways/${gw.id}_return (returns to ${gw.from.region ?? "origin"})`
-    );
+    lines.push(`# Return trip: /function gateways/${gw.id}_return (returns to ${gw.from.region ?? "origin"})`);
   }
   lines.push("");
   return { text: lines.join("\n"), hasReturn: Boolean(gw.bidirectional) };
@@ -323,31 +431,39 @@ function makeGatewayFunction(atlas, gw, eraMap, arrival = null) {
 function makeGatewayReturnFunction(atlas, gw, eraMap, arrival = null) {
   const minEraIdx = minEraIndexForGateway(gw, eraMap);
   const fx = Math.round(gw.from.x);
-  const fy = clampY((gw.from.y ?? 80) + 1);
+  const fy = arrival ? arrival.y : clampY((gw.from.y ?? 80) + 1);
   const fz = Math.round(gw.from.z);
   const fromDim = dimensionName(atlas, gw.from.dimension);
-  const lines = [
+  const originRuntimeDim = mapBedrockRuntimeDimension(gw.from.dimension);
+
+  if (isCustomBedrockDimension(originRuntimeDim)) {
+    return [
+      `# Gateway return: ${gw.id} (native custom dimension -> ${originRuntimeDim})`,
+      `# Return: ${gw.name}`,
+      "scoreboard objectives add etheirys_era dummy",
+      `execute as @s[scores={etheirys_era=..${minEraIdx - 1}}] run tellraw @s ${bedrockText([
+        { text: `§7[Etheirys] Gateway '${gw.id}' is sealed in your current Era (requires era >= ${minEraIdx}).` },
+      ])}`,
+      `execute as @s[scores={etheirys_era=${minEraIdx}..}] run scriptevent etheirys:gateway ${gw.id}_return`,
+      "",
+    ].join("\n");
+  }
+
+  return [
     `# Gateway return: ${gw.id}`,
     `# Return: ${gw.name}`,
     "scoreboard objectives add etheirys_era dummy",
     `execute as @s[scores={etheirys_era=..${minEraIdx - 1}}] run tellraw @s ${bedrockText([
       { text: `§7[Etheirys] Gateway '${gw.id}' is sealed in your current Era (requires era >= ${minEraIdx}).` },
     ])}`,
-    `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tp @s ${fx} ${arrival ? arrival.y : fy} ${fz}`,
+    `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tp @s ${fx} ${fy} ${fz}`,
     ...(arrival ? arrivalLines(arrival.n, `execute as @s[scores={etheirys_era=${minEraIdx}..}] run `) : []),
     `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tellraw @s ${bedrockText([
       { text: `§b[Etheirys] Returned through gateway: §f${gw.name}§b -> ${fromDim} / ${gw.from.region ?? "?"} (${fx}, ${fy}, ${fz})` },
     ])}`,
-  ];
-  if (gw.from.dimension !== "etheirys:source") {
-    lines.push(
-      `execute as @s[scores={etheirys_era=${minEraIdx}..}] run tellraw @s ${bedrockText([
-        { text: `§d  Note: ${fromDim}. ${GEYSER_NOTE}` },
-      ])}`
-    );
-  }
-  lines.push("");
-  return lines.join("\n");
+    `execute as @s[scores={etheirys_era=${minEraIdx}..}] run scriptevent etheirys:gateway ${gw.id}_return cross_only`,
+    "",
+  ].join("\n");
 }
 
 function makeEraFunction(e, defaultEraIndex) {
@@ -364,19 +480,20 @@ function makeEraFunction(e, defaultEraIndex) {
 }
 
 function makeHelpFunction(atlas) {
+  const ver = BEDROCK_PACK_VERSION.join(".");
   const byDim = new Map();
   for (const r of atlas.regions) byDim.set(r.dimension, (byDim.get(r.dimension) || 0) + 1);
-  const lines = [
+  return [
     "# Etheirys World Explorer (Bedrock) - quick help",
-    `tellraw @s ${bedrockText([{ text: "§6===== Etheirys World Explorer v0.1.1 =====" }])}`,
+    `tellraw @s ${bedrockText([{ text: `§6===== Etheirys World Explorer v${ver} (Native Dimensions) =====` }])}`,
     `tellraw @s ${bedrockText([
-      { text: `§a/function visit/<region_id>§f - teleport to any of the ${atlas.regions.length} atlas regions (terrain materializes 1 second after arrival)` },
+      { text: `§a/function visit/<region_id>§f - travel to any of the ${atlas.regions.length} regions across all 5 native Bedrock dimensions` },
     ])}`,
     `tellraw @s ${bedrockText([
-      { text: "§a  e.g. /function visit/uldah, visit/copperbell_mines, visit/weeping_city_of_mhach, visit/manderville_gold_saucer, visit/floating_city_of_nym, visit/sylphlands" },
+      { text: "§a  e.g. /function visit/uldah, visit/crystarium (First), visit/fell_court_of_troia (13th), visit/mare_lamentorum, visit/ultima_thule" },
     ])}`,
     `tellraw @s ${bedrockText([
-      { text: `§b/function gateways/<gateway_id>§f - cross any of the ${atlas.gateways.length} dimensional gateways (add _return to go back)` },
+      { text: `§b/function gateways/<gateway_id>§f - cross any of the ${atlas.gateways.length} dimensional gateways (Era-gated, real Shard crossings)` },
     ])}`,
     `tellraw @s ${bedrockText([
       { text: "§b  e.g. /function gateways/gw_crystal_tower_crystarium, gateways/mhach_void_egress, gateways/gw_tam_tara_thirteenth" },
@@ -385,25 +502,20 @@ function makeHelpFunction(atlas) {
       { text: `§e/function era/<era_id>§f - set your Time-Travel Era (${atlas.eras.map((e) => e.id).join(", ")})` },
     ])}`,
     `tellraw @s ${bedrockText([
-      { text: `§6/function build/<region_id>§f - stamp or rebuild a region's terrain & landmark right now (e.g. /function build/uldah)` },
+      { text: "§6/function build/<region_id>§f - stamp or rebuild a region's terrain & landmark right now (e.g. /function build/uldah)" },
     ])}`,
     `tellraw @s ${bedrockText([
-      { text: "§d/function help§f - show this help again" },
+      { text: "§d/scriptevent etheirys:help§f - Script API status & active native dimensions (requires Beta APIs in World Settings -> Experiments)" },
     ])}`,
     `tellraw @s ${bedrockText([
       {
-        text: `§7Regions by dimension: ${[...byDim.entries()].map(([d, n]) => `${d}=${n}`).join(", ")}. Non-Source regions are placed at their atlas coordinates in the Overworld; full 5-dimension terrain on Bedrock uses the Geyser cross-play bundle.`,
+        text: `§7Native Bedrock dimensions: Overworld (Source), ${BEDROCK_CUSTOM_DIMENSIONS.map((d) => d.id).join(", ")}. Regions: ${[...byDim.entries()].map(([d, n]) => `${d}=${n}`).join(", ")}.`,
       },
     ])}`,
     "",
-  ];
-  return lines.join("\n");
+  ].join("\n");
 }
 
-/**
- * Resolve which region build a gateway endpoint should stamp: its named region when known,
- * otherwise the region whose center matches the endpoint coordinates.
- */
 function endpointRegion(atlas, endpoint) {
   if (endpoint.region && atlas.regionById.get(endpoint.region)) return atlas.regionById.get(endpoint.region);
   return (
@@ -416,10 +528,10 @@ function endpointRegion(atlas, endpoint) {
   );
 }
 
-function makeTickFunction(atlas, ids) {
+function makeTickFunction() {
   return [
     "# Etheirys chunk-load-safe delayed builder (runs every tick).",
-    "# visit/<region> sets etheirys_build_id + etheirys_build_timer=20; after ~1s (chunks streamed in)",
+    "# Overworld visit/<region> sets etheirys_build_id + etheirys_build_timer=20; after ~1s (chunks streamed in)",
     "# the matching build/<region> runs once, then the player is placed on the fresh surface.",
     "execute as @a[scores={etheirys_build_timer=1}] run function build_dispatch",
     "scoreboard players remove @a[scores={etheirys_build_timer=1..}] etheirys_build_timer 1",
@@ -453,6 +565,118 @@ function makeDispatchFunction(atlas, ids, plan) {
 }
 
 /**
+ * Generate BP/scripts/main.js for Bedrock 26.x (@minecraft/server beta).
+ * Handles:
+ *   - scriptevent etheirys:visit <region_id> [cross_only]
+ *   - scriptevent etheirys:gateway <gateway_id|gateway_id_return> [cross_only]
+ *   - scriptevent etheirys:era <era_id>
+ *   - scriptevent etheirys:help
+ */
+export function buildBedrockScriptMain(ctx, ids, plan, eraMap) {
+  const atlas = ctx.atlas;
+  const ver = BEDROCK_PACK_VERSION.join(".");
+
+  const dimensionsData = {
+    "minecraft:overworld": { name: "The Source (Etheirys)", custom: false, min_y: -64, max_y: 319 },
+  };
+  for (const d of BEDROCK_CUSTOM_DIMENSIONS) {
+    dimensionsData[d.id] = {
+      name: d.name,
+      custom: true,
+      min_y: d.min_y,
+      max_y: d.min_y + d.height_range - 1,
+    };
+  }
+
+  const regionsData = {};
+  for (const r of atlas.regions) {
+    const runtimeDim = mapBedrockRuntimeDimension(r.dimension);
+    regionsData[r.id] = {
+      id: r.id,
+      n: ids.get(r.id),
+      name: r.name,
+      expansion: r.expansion,
+      dimension: r.dimension,
+      runtimeDim,
+      x: Math.round(r.center.x),
+      y: arrivalSurfaceY(atlas, plan, r) + (r.id === "copperbell_mines" ? 1 : 2),
+      z: Math.round(r.center.z),
+      buildOwner: buildOwnerOf(plan, r.id),
+    };
+  }
+
+  const gatewaysData = {};
+  for (const gw of atlas.gateways) {
+    const minEra = minEraIndexForGateway(gw, eraMap);
+    const toRegion = endpointRegion(atlas, gw.to);
+    const fromRegion = endpointRegion(atlas, gw.from);
+    const toEntry = {
+      id: gw.id,
+      name: gw.name,
+      direction: "forward",
+      minEra,
+      bidirectional: Boolean(gw.bidirectional),
+      stability: gw.stability ?? "unknown",
+      kind: gw.kind ?? "gateway",
+      lore: gw.storyline_source ?? "See the Etheirys gateway registry.",
+      fromDim: dimensionName(atlas, gw.from.dimension),
+      fromRegion: gw.from.region ?? "?",
+      toDim: dimensionName(atlas, gw.to.dimension),
+      toRegion: toRegion ? toRegion.id : null,
+      runtimeDim: mapBedrockRuntimeDimension(gw.to.dimension),
+      x: Math.round(gw.to.x),
+      y: toRegion
+        ? arrivalSurfaceY(atlas, plan, toRegion) + (toRegion.id === "copperbell_mines" ? 1 : 2)
+        : clampY((gw.to.y ?? 80) + 1),
+      z: Math.round(gw.to.z),
+      buildOwner: toRegion ? buildOwnerOf(plan, toRegion.id) : null,
+      regionNum: toRegion ? ids.get(toRegion.id) : null,
+    };
+    gatewaysData[gw.id] = toEntry;
+
+    if (gw.bidirectional) {
+      gatewaysData[`${gw.id}_return`] = {
+        id: `${gw.id}_return`,
+        name: gw.name,
+        direction: "return",
+        minEra,
+        bidirectional: true,
+        stability: gw.stability ?? "unknown",
+        kind: gw.kind ?? "gateway",
+        lore: gw.storyline_source ?? "See the Etheirys gateway registry.",
+        fromDim: dimensionName(atlas, gw.to.dimension),
+        fromRegion: gw.to.region ?? "?",
+        toDim: dimensionName(atlas, gw.from.dimension),
+        toRegion: fromRegion ? fromRegion.id : null,
+        runtimeDim: mapBedrockRuntimeDimension(gw.from.dimension),
+        x: Math.round(gw.from.x),
+        y: fromRegion
+          ? arrivalSurfaceY(atlas, plan, fromRegion) + (fromRegion.id === "copperbell_mines" ? 1 : 2)
+          : clampY((gw.from.y ?? 80) + 1),
+        z: Math.round(gw.from.z),
+        buildOwner: fromRegion ? buildOwnerOf(plan, fromRegion.id) : null,
+        regionNum: fromRegion ? ids.get(fromRegion.id) : null,
+      };
+    }
+  }
+
+  const erasData = {};
+  for (const e of atlas.eras) {
+    erasData[e.id] = { id: e.id, name: e.name, index: e.index };
+  }
+
+  return renderBedrockScriptMain({
+    packVersion: ver,
+    defaultEraIndex: ctx.atlasEra.index,
+    buildDelayTicks: BEDROCK_BUILD_DELAY_TICKS,
+    dimensions: dimensionsData,
+    regions: regionsData,
+    gateways: gatewaysData,
+    eras: erasData,
+  });
+}
+
+/**
  * Build the paired Bedrock add-on (etheirys_bp/ + etheirys_rp/) into outDir.
  */
 export function buildBedrockPack(ctx, outDir) {
@@ -464,18 +688,14 @@ export function buildBedrockPack(ctx, outDir) {
     const p = join(outDir, stale);
     if (existsSync(p)) rmSync(p, { recursive: true, force: true });
   }
-  for (const sub of ["etheirys_bp", "etheirys_rp"]) {
-    const p = join(outDir, sub);
-    if (existsSync(p)) rmSync(p, { recursive: true, force: true });
-  }
   const emit = (rel, content) => {
     const full = join(outDir, rel);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, content);
     filesWritten.push(rel);
   };
-  const bp = (rel) => "etheirys_bp/" + rel;
-  const rp = (rel) => "etheirys_rp/" + rel;
+  const bp = (rel) => join("etheirys_bp", rel);
+  const rp = (rel) => join("etheirys_rp", rel);
 
   const ids = regionNumericIds(atlas);
   const plan = computeOverlapPlan(atlas);
@@ -484,6 +704,14 @@ export function buildBedrockPack(ctx, outDir) {
   const manifest = buildBedrockManifest(ctx);
   emit(bp("manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   emit(bp("pack_icon.png"), buildPackIconPng());
+
+  // Native Bedrock 26.x custom dimensions (dimensions/*.json)
+  for (const dimSpec of BEDROCK_CUSTOM_DIMENSIONS) {
+    emit(bp(`dimensions/${dimSpec.file}`), JSON.stringify(buildBedrockDimensionJson(dimSpec), null, 2) + "\n");
+  }
+
+  // @minecraft/server Script API engine (scripts/main.js)
+  emit(bp("scripts/main.js"), buildBedrockScriptMain(ctx, ids, plan, eraMap));
 
   emit(bp("functions/tick.json"), JSON.stringify({ values: ["etheirys_init", "tick"] }, null, 2) + "\n");
   emit(
@@ -506,7 +734,7 @@ export function buildBedrockPack(ctx, outDir) {
       "",
     ].join("\n")
   );
-  emit(bp("functions/tick.mcfunction"), makeTickFunction(atlas, ids));
+  emit(bp("functions/tick.mcfunction"), makeTickFunction());
   emit(bp("functions/build_dispatch.mcfunction"), makeDispatchFunction(atlas, ids, plan));
 
   emit(bp("functions/help.mcfunction"), makeHelpFunction(atlas));
@@ -515,7 +743,7 @@ export function buildBedrockPack(ctx, outDir) {
   let fillCount = 0;
   let hubBuildCount = 0;
   for (const r of atlas.regions) {
-    const info = { n: ids.get(r.id), cross: plan.crossDimension.get(r.id) || null };
+    const info = { n: ids.get(r.id) };
     emit(bp(`functions/visit/${r.id}.mcfunction`), makeVisitFunction(atlas, r, info, plan));
     const built = buildRegionFunction(ctx, r, plan, ids);
     emit(bp(`functions/build/${r.id}.mcfunction`), built.text);
@@ -527,7 +755,10 @@ export function buildBedrockPack(ctx, outDir) {
   const arrivalFor = (endpoint) => {
     const region = endpointRegion(atlas, endpoint);
     if (!region) return null;
-    return { n: ids.get(region.id), y: arrivalSurfaceY(atlas, plan, region) + 2 };
+    return {
+      n: ids.get(region.id),
+      y: arrivalSurfaceY(atlas, plan, region) + (region.id === "copperbell_mines" ? 1 : 2),
+    };
   };
 
   let returnCount = 0;
@@ -558,9 +789,12 @@ export function buildBedrockPack(ctx, outDir) {
     format_version: manifest.format_version,
     header_uuid: manifest.header.uuid,
     module_uuid: manifest.modules[0].uuid,
+    script_module_uuid: manifest.modules[1].uuid,
     resource_header_uuid: rpManifest.header.uuid,
     resource_module_uuid: rpManifest.modules[0].uuid,
     version: BEDROCK_PACK_VERSION,
+    customDimensionCount: BEDROCK_CUSTOM_DIMENSIONS.length,
+    customDimensions: BEDROCK_CUSTOM_DIMENSIONS.map((d) => d.id),
     era: ctx.atlasEra.id,
     regionVisitCount: atlas.regions.length,
     regionBuildCount: atlas.regions.length,

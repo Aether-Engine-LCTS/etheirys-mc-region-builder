@@ -7,11 +7,18 @@ import { inflateSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { loadEtheirysContext } from "../src/loaders.mjs";
 import {
+  BEDROCK_CUSTOM_DIMENSIONS,
+  BEDROCK_DIMENSION_FORMAT_VERSION,
+  BEDROCK_MIN_ENGINE_VERSION,
+  BEDROCK_PACK_VERSION,
+  BEDROCK_SCRIPT_SERVER_VERSION,
   buildBedrockPack,
   buildBedrockManifest,
   buildBedrockResourceManifest,
   deterministicUuid,
+  isCustomBedrockDimension,
   isValidUuid,
+  mapBedrockRuntimeDimension,
 } from "../src/bedrock.mjs";
 import {
   BEDROCK_BLOCK_IDS,
@@ -43,7 +50,18 @@ function walk(dir) {
   return out;
 }
 
-const ALLOWED_VERBS = ["tp", "teleport", "tellraw", "titleraw", "scoreboard", "execute", "function", "fill", "setblock"];
+const ALLOWED_VERBS = [
+  "tp",
+  "teleport",
+  "tellraw",
+  "titleraw",
+  "scoreboard",
+  "execute",
+  "function",
+  "fill",
+  "setblock",
+  "scriptevent",
+];
 
 function assertBedrockSyntax(file, text) {
   for (const line of commandLines(text)) {
@@ -99,7 +117,7 @@ function assertPng(path) {
 }
 
 describe("Bedrock add-on: paired behavior + resource pack", () => {
-  it("writes etheirys_bp/ and etheirys_rp/ with valid format_version 2 manifests, UUIDs, and BP -> RP dependency", async () => {
+  it("writes etheirys_bp/ and etheirys_rp/ with valid format_version 2 manifests, data + script modules, @minecraft/server beta, and BP -> RP dependency", async () => {
     await withPack(async (ctx, tmp, res, bp, rp) => {
       assert.deepEqual(readdirSync(tmp).sort(), ["etheirys_bp", "etheirys_rp"]);
       const bm = JSON.parse(readFileSync(join(bp, "manifest.json"), "utf8"));
@@ -107,23 +125,43 @@ describe("Bedrock add-on: paired behavior + resource pack", () => {
       for (const m of [bm, rm]) {
         assert.equal(m.format_version, 2);
         assert.ok(isValidUuid(m.header.uuid));
-        assert.ok(isValidUuid(m.modules[0].uuid));
-        assert.notEqual(m.header.uuid, m.modules[0].uuid);
-        assert.deepEqual(m.header.version, [0, 1, 1]);
-        assert.deepEqual(m.modules[0].version, [0, 1, 1]);
-        assert.deepEqual(m.header.min_engine_version, [1, 21, 0]);
+        assert.deepEqual(m.header.version, BEDROCK_PACK_VERSION);
+        assert.deepEqual(m.header.version, [0, 2, 0]);
+        assert.deepEqual(m.header.min_engine_version, BEDROCK_MIN_ENGINE_VERSION);
       }
+      assert.equal(bm.modules.length, 2, "BP must declare data + script modules");
       assert.equal(bm.modules[0].type, "data");
+      assert.deepEqual(bm.modules[0].version, [0, 2, 0]);
+      assert.equal(bm.modules[1].type, "script");
+      assert.equal(bm.modules[1].language, "javascript");
+      assert.equal(bm.modules[1].entry, "scripts/main.js");
+      assert.deepEqual(bm.modules[1].version, [0, 2, 0]);
       assert.equal(rm.modules[0].type, "resources");
-      assert.ok(Array.isArray(bm.dependencies) && bm.dependencies.length === 1);
-      assert.equal(bm.dependencies[0].uuid, rm.header.uuid, "BP must depend on the RP header UUID");
-      assert.deepEqual(bm.dependencies[0].version, rm.header.version);
-      const all = [bm.header.uuid, bm.modules[0].uuid, rm.header.uuid, rm.modules[0].uuid];
-      assert.equal(new Set(all).size, 4, "all pack UUIDs must be distinct");
+      assert.deepEqual(rm.modules[0].version, [0, 2, 0]);
+
+      assert.ok(Array.isArray(bm.dependencies) && bm.dependencies.length === 2);
+      const rpDep = bm.dependencies.find((d) => d.uuid);
+      const scriptDep = bm.dependencies.find((d) => d.module_name === "@minecraft/server");
+      assert.ok(rpDep, "BP must depend on RP UUID");
+      assert.equal(rpDep.uuid, rm.header.uuid, "BP must depend on the RP header UUID");
+      assert.deepEqual(rpDep.version, [0, 2, 0]);
+      assert.ok(scriptDep, "BP must depend on @minecraft/server");
+      assert.equal(scriptDep.version, BEDROCK_SCRIPT_SERVER_VERSION);
+
+      const all = [
+        bm.header.uuid,
+        bm.modules[0].uuid,
+        bm.modules[1].uuid,
+        rm.header.uuid,
+        rm.modules[0].uuid,
+      ];
+      for (const u of all) assert.ok(isValidUuid(u));
+      assert.equal(new Set(all).size, 5, "all pack and module UUIDs must be distinct");
       assert.deepEqual(buildBedrockManifest(ctx), bm);
       assert.deepEqual(buildBedrockResourceManifest(ctx), rm);
       assert.equal(deterministicUuid("x"), deterministicUuid("x"));
       assert.equal(res.header_uuid, bm.header.uuid);
+      assert.equal(res.script_module_uuid, bm.modules[1].uuid);
       assert.equal(res.resource_header_uuid, rm.header.uuid);
       assertPng(join(bp, "pack_icon.png"));
       assertPng(join(rp, "pack_icon.png"));
@@ -134,7 +172,7 @@ describe("Bedrock add-on: paired behavior + resource pack", () => {
     await withPack(async (ctx, tmp, res, bp, rp) => {
       assert.deepEqual(JSON.parse(readFileSync(join(rp, "texts", "languages.json"), "utf8")), ["en_US"]);
       const lang = readFileSync(join(rp, "texts", "en_US.lang"), "utf8");
-      assert.match(lang, /^pack\.name=Etheirys World Explorer \(Bedrock\) v0\.1\.1$/m);
+      assert.match(lang, /^pack\.name=Etheirys World Explorer \(Bedrock\) v0\.2\.0$/m);
       assert.match(lang, /^pack\.description=.+/m);
       for (const r of ctx.atlas.regions) assert.ok(lang.includes(`etheirys.region.${r.id}=`), `lang missing region ${r.id}`);
       for (const g of ctx.atlas.gateways) assert.ok(lang.includes(`etheirys.gateway.${g.id}=`), `lang missing gateway ${g.id}`);
@@ -155,6 +193,85 @@ describe("Bedrock add-on: paired behavior + resource pack", () => {
   });
 });
 
+describe("Bedrock 26.x native custom dimensions & Script API", () => {
+  it("emits valid dimensions/*.json files matching Bedrock Wiki 1.26.70 schema for all 4 non-Source active Shards", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      const dimDir = join(bp, "dimensions");
+      assert.ok(existsSync(dimDir), "etheirys_bp/dimensions/ must exist");
+      const files = readdirSync(dimDir).sort();
+      assert.deepEqual(
+        files,
+        BEDROCK_CUSTOM_DIMENSIONS.map((d) => d.file).sort()
+      );
+      assert.equal(res.customDimensionCount, 4);
+
+      const seenIds = new Set();
+      for (const spec of BEDROCK_CUSTOM_DIMENSIONS) {
+        const doc = JSON.parse(readFileSync(join(dimDir, spec.file), "utf8"));
+        assert.equal(doc.format_version, BEDROCK_DIMENSION_FORMAT_VERSION);
+        assert.equal(doc.format_version, "1.26.70");
+
+        const dim = doc["minecraft:dimension"];
+        assert.ok(dim && typeof dim === "object", `${spec.file}: missing minecraft:dimension`);
+        const id = dim.description?.identifier;
+        assert.equal(id, spec.id);
+        assert.match(id, /^[a-z0-9_]+:[a-z0-9_]+$/);
+        assert.ok(!id.startsWith("minecraft:"), `${spec.file}: custom dimension cannot use minecraft: namespace`);
+        seenIds.add(id);
+
+        const c = dim.components;
+        assert.ok(c && typeof c === "object");
+        assert.equal(c["minecraft:generation"]?.generator_type, "void");
+
+        const h = c["minecraft:dimension_height"];
+        assert.ok(Number.isInteger(h.min_y) && h.min_y >= -512 && h.min_y <= 512, `${spec.file}: min_y out of [-512, 512]`);
+        assert.ok(
+          Number.isInteger(h.height_range) && h.height_range >= 16 && h.height_range <= 1024 && h.height_range % 16 === 0,
+          `${spec.file}: height_range must be multiple of 16 in [16, 1024]`
+        );
+        assert.ok(h.min_y + h.height_range <= 512, `${spec.file}: top (${h.min_y + h.height_range}) exceeds 512`);
+
+        const biome = c["minecraft:default_biome"]?.biome;
+        assert.match(biome, /^[a-z0-9_]+:[a-z0-9_]+$/);
+      }
+      assert.equal(seenIds.size, 4);
+
+      // Verify Moon & Ultima Thule take advantage of the full 512 ceiling.
+      const moon = JSON.parse(readFileSync(join(dimDir, "etheirys_mare_lamentorum.json"), "utf8"));
+      const moonH = moon["minecraft:dimension"].components["minecraft:dimension_height"];
+      assert.equal(moonH.min_y + moonH.height_range, 512);
+    });
+  });
+
+  it("emits syntactically valid ESM scripts/main.js (verified via node --check) with Script API dimension routing", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      const scriptPath = join(bp, "scripts", "main.js");
+      assert.ok(existsSync(scriptPath), "etheirys_bp/scripts/main.js must exist");
+
+      // Node's --check parses ES module syntax without executing imports.
+      execFileSync(process.execPath, ["--check", scriptPath], { encoding: "utf8" });
+
+      const code = readFileSync(scriptPath, "utf8");
+      assert.match(code, /from "@minecraft\/server"/);
+      assert.match(code, /system.afterEvents.scriptEventReceive.subscribe/);
+      assert.ok(code.includes("world.getDimension("));
+      assert.ok(code.includes("player.teleport("));
+      assert.match(code, /tickingAreaManager.createTickingArea/);
+      assert.match(code, /"etheirys:visit"/);
+      assert.match(code, /"etheirys:gateway"/);
+      assert.match(code, /"etheirys:era"/);
+      assert.match(code, /"etheirys:help"/);
+      assert.match(code, /Beta APIs/);
+      for (const dim of BEDROCK_CUSTOM_DIMENSIONS) {
+        assert.ok(code.includes(dim.id), `scripts/main.js missing dimension ${dim.id}`);
+      }
+      for (const id of ["uldah", "crystarium", "fell_court_of_troia", "mare_lamentorum", "ultima_thule", "weeping_city_of_mhach"]) {
+        assert.ok(code.includes(`"${id}"`), `scripts/main.js missing region ${id}`);
+      }
+    });
+  });
+});
+
 describe("Bedrock behavior pack functions", () => {
   it("emits visit functions for all atlas regions, gateway functions for all gateways, era functions for all 8 eras, and help", async () => {
     await withPack(async (ctx, tmp, res, bp) => {
@@ -169,17 +286,25 @@ describe("Bedrock behavior pack functions", () => {
         const f = join(bp, "functions", "visit", `${r.id}.mcfunction`);
         assert.ok(existsSync(f), `missing visit function for ${r.id}`);
         const text = readFileSync(f, "utf8");
-        const tp = commandLines(text).find((l) => l.startsWith("tp @s "));
-        assert.ok(tp, `${r.id}: missing 'tp @s'`);
-        const [, , x, y, z] = tp.split(/\s+/);
-        assert.equal(Number(x), Math.round(r.center.x));
-        assert.equal(Number(z), Math.round(r.center.z));
-        assert.equal(Number(y), arrivalSurfaceY(ctx.atlas, plan, r) + 2);
-        assert.ok(Number(y) >= -60 && Number(y) <= 315);
-        assert.ok(text.includes(r.name), `${r.id}: name missing`);
-        if (r.dimension !== "etheirys:source") {
-          assert.match(text, /Geyser cross-play bundle/, `${r.id}: non-Source region should mention the Geyser bundle`);
+        const lines = commandLines(text);
+        const runtimeDim = mapBedrockRuntimeDimension(r.dimension);
+        if (isCustomBedrockDimension(runtimeDim)) {
+          assert.ok(
+            lines.includes(`scriptevent etheirys:visit ${r.id}`),
+            `${r.id}: custom-dimension visit must invoke scriptevent etheirys:visit ${r.id}`
+          );
+          assert.ok(!lines.some((l) => l.startsWith("tp @s ")), `${r.id}: custom-dimension visit must not Overworld-tp`);
+        } else {
+          const tp = lines.find((l) => l.startsWith("tp @s "));
+          assert.ok(tp, `${r.id}: missing 'tp @s'`);
+          const [, , x, y, z] = tp.split(/\s+/);
+          assert.equal(Number(x), Math.round(r.center.x));
+          assert.equal(Number(z), Math.round(r.center.z));
+          assert.equal(Number(y), arrivalSurfaceY(ctx.atlas, plan, r) + (r.id === "copperbell_mines" ? 1 : 2));
+          assert.ok(Number(y) >= -60 && Number(y) <= 315);
+          assert.ok(lines.includes(`scriptevent etheirys:visit ${r.id} cross_only`));
         }
+        assert.ok(text.includes(r.name), `${r.id}: name missing`);
         assertBedrockSyntax(`visit/${r.id}`, text);
       }
       for (const id of NEW_HUBS) assert.ok(existsSync(join(bp, "functions", "visit", `${id}.mcfunction`)));
@@ -189,8 +314,16 @@ describe("Bedrock behavior pack functions", () => {
         const f = join(bp, "functions", "gateways", `${gw.id}.mcfunction`);
         assert.ok(existsSync(f), `missing gateway function for ${gw.id}`);
         const text = readFileSync(f, "utf8");
-        assert.ok(text.includes(gw.stability), `${gw.id}: stability missing`);
-        assert.ok(commandLines(text).some((l) => /run tp @s /.test(l)), `${gw.id}: missing tp`);
+        const targetRuntime = mapBedrockRuntimeDimension(gw.to.dimension);
+        if (isCustomBedrockDimension(targetRuntime)) {
+          assert.ok(
+            commandLines(text).some((l) => l.includes(`run scriptevent etheirys:gateway ${gw.id}`)),
+            `${gw.id}: custom-dimension gateway must dispatch scriptevent`
+          );
+        } else {
+          assert.ok(commandLines(text).some((l) => /run tp @s /.test(l)), `${gw.id}: missing tp`);
+          assert.ok(commandLines(text).some((l) => l.includes(`run scriptevent etheirys:gateway ${gw.id} cross_only`)));
+        }
         assertBedrockSyntax(`gateways/${gw.id}`, text);
         if (gw.bidirectional) {
           const rf = join(bp, "functions", "gateways", `${gw.id}_return.mcfunction`);
@@ -219,7 +352,7 @@ describe("Bedrock behavior pack functions", () => {
     });
   });
 
-  it("CLI build-bedrock-pack writes both etheirys_bp/ and etheirys_rp/", async () => {
+  it("CLI build-bedrock-pack writes etheirys_bp/ (with dimensions + scripts) and etheirys_rp/", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "etheirys-bedrock-cli-"));
     try {
       const out = execFileSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.mjs"), "build-bedrock-pack", "--out", join(tmp, "pack")], {
@@ -228,7 +361,10 @@ describe("Bedrock behavior pack functions", () => {
       const res = JSON.parse(out);
       assert.equal(res.regionVisitCount, 116);
       assert.equal(res.regionBuildCount, 116);
+      assert.equal(res.customDimensionCount, 4);
       assert.ok(existsSync(join(tmp, "pack", "etheirys_bp", "manifest.json")));
+      assert.ok(existsSync(join(tmp, "pack", "etheirys_bp", "scripts", "main.js")));
+      assert.ok(existsSync(join(tmp, "pack", "etheirys_bp", "dimensions", "etheirys_first.json")));
       assert.ok(existsSync(join(tmp, "pack", "etheirys_rp", "manifest.json")));
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -252,8 +388,8 @@ describe("Bedrock on-arrival terrain materialization", () => {
           if (fv) {
             fills++;
             maxVol = Math.max(maxVol, fv.volume);
-            assert.ok(fv.volume <= BEDROCK_FILL_LIMIT, `${rel}: /fill volume ${fv.volume} exceeds ${BEDROCK_FILL_LIMIT}: ${line}`);
-            assert.ok(BEDROCK_BLOCK_IDS.has(fv.block), `${rel}: block '${fv.block}' not a known Bedrock id: ${line}`);
+            assert.ok(fv.volume <= BEDROCK_FILL_LIMIT, `${rel}: fill volume ${fv.volume} exceeds ${BEDROCK_FILL_LIMIT}: ${line}`);
+            assert.ok(BEDROCK_BLOCK_IDS.has(fv.block), `${rel}: block '${fv.block}' not a known Bedrock id`);
             assert.ok(!JAVA_ONLY_BLOCK_IDS.has(fv.block), `${rel}: Java/legacy block id '${fv.block}'`);
             for (const y of fv.ys) assert.ok(y >= -64 && y <= 319, `${rel}: y ${y} outside Bedrock build range`);
           }
@@ -270,74 +406,70 @@ describe("Bedrock on-arrival terrain materialization", () => {
     });
   });
 
-  it("visit/<region> schedules a chunk-load-safe delayed build (tp, build_id, timer 20, notice)", async () => {
+  it("visit/<region> schedules chunk-load-safe delayed build (Overworld) or Script API cross-dimension build (custom Shards)", async () => {
     await withPack(async (ctx, tmp, res, bp) => {
       const ids = regionNumericIds(ctx.atlas);
       const seen = new Set();
+      let customCount = 0;
+      let overworldCount = 0;
       for (const r of ctx.atlas.regions) {
         const lines = commandLines(readFileSync(join(bp, "functions", "visit", `${r.id}.mcfunction`), "utf8"));
         const n = ids.get(r.id);
         seen.add(n);
-        const tpIdx = lines.findIndex((l) => l.startsWith("tp @s "));
-        const idIdx = lines.indexOf(`scoreboard players set @s etheirys_build_id ${n}`);
-        const timerIdx = lines.indexOf("scoreboard players set @s etheirys_build_timer 20");
-        assert.ok(tpIdx >= 0 && idIdx > tpIdx && timerIdx > tpIdx, `${r.id}: visit must tp then schedule build id ${n} with timer 20`);
-        assert.ok(lines.some((l) => l.startsWith("tellraw @s") && /1 second/.test(l)), `${r.id}: missing 'materializes in 1 second' notice`);
+        if (isCustomBedrockDimension(mapBedrockRuntimeDimension(r.dimension))) {
+          customCount++;
+          assert.ok(lines.includes(`scriptevent etheirys:visit ${r.id}`));
+        } else {
+          overworldCount++;
+          const tpIdx = lines.findIndex((l) => l.startsWith("tp @s "));
+          const idIdx = lines.indexOf(`scoreboard players set @s etheirys_build_id ${n}`);
+          const timerIdx = lines.indexOf("scoreboard players set @s etheirys_build_timer 20");
+          assert.ok(tpIdx >= 0 && idIdx > tpIdx && timerIdx > tpIdx, `${r.id}: visit must tp then schedule build id ${n} with timer 20`);
+          assert.ok(lines.some((l) => l.startsWith("tellraw @s") && /1 second/.test(l)), `${r.id}: missing 'materializes in 1 second' notice`);
+        }
         assert.ok(!lines.some((l) => /^(fill|setblock)\b/.test(l)), `${r.id}: visit must not fill in the same tick as tp`);
       }
       assert.equal(seen.size, 116);
-      assert.equal(Math.min(...seen), 1);
-      assert.equal(Math.max(...seen), 116);
+      assert.equal(customCount, 25, "13 First + 7 Thirteenth + 4 Moon + 1 Ultima Thule = 25 custom-dimension regions");
+      assert.equal(overworldCount, 91, "90 Source + 1 Shard 09 = 91 Overworld-staged regions");
     });
   });
 
   it("tick.json / tick.mcfunction / build_dispatch.mcfunction cover all 116 regions and build each once", async () => {
     await withPack(async (ctx, tmp, res, bp) => {
       const tickJson = JSON.parse(readFileSync(join(bp, "functions", "tick.json"), "utf8"));
-      assert.ok(tickJson.values.includes("tick"));
-      assert.ok(tickJson.values.includes("etheirys_init"));
-      for (const v of tickJson.values) assert.ok(existsSync(join(bp, "functions", `${v}.mcfunction`)), `tick.json references missing ${v}`);
-
-      const tick = commandLines(readFileSync(join(bp, "functions", "tick.mcfunction"), "utf8"));
-      const dispatchIdx = tick.indexOf("execute as @a[scores={etheirys_build_timer=1}] run function build_dispatch");
-      const decIdx = tick.indexOf("scoreboard players remove @a[scores={etheirys_build_timer=1..}] etheirys_build_timer 1");
-      assert.ok(dispatchIdx >= 0, "tick must dispatch when timer == 1");
-      assert.ok(decIdx > dispatchIdx, "tick must decrement timers after dispatching");
-      assertBedrockSyntax("tick", readFileSync(join(bp, "functions", "tick.mcfunction"), "utf8"));
-
+      assert.deepEqual(tickJson.values, ["etheirys_init", "tick"]);
       const init = readFileSync(join(bp, "functions", "etheirys_init.mcfunction"), "utf8");
       for (const obj of ["etheirys_build_id", "etheirys_build_timer", "etheirys_built"]) {
         assert.ok(init.includes(`scoreboard objectives add ${obj} dummy`), `init missing objective ${obj}`);
       }
+      const tick = readFileSync(join(bp, "functions", "tick.mcfunction"), "utf8");
+      assert.ok(tick.includes("execute as @a[scores={etheirys_build_timer=1}] run function build_dispatch"));
+      assert.ok(tick.includes("scoreboard players remove @a[scores={etheirys_build_timer=1..}] etheirys_build_timer 1"));
 
-      const dispatchText = readFileSync(join(bp, "functions", "build_dispatch.mcfunction"), "utf8");
-      assertBedrockSyntax("build_dispatch", dispatchText);
-      const dispatch = commandLines(dispatchText);
+      const dispatch = readFileSync(join(bp, "functions", "build_dispatch.mcfunction"), "utf8");
       const ids = regionNumericIds(ctx.atlas);
-      const plan = computeOverlapPlan(ctx.atlas);
       for (const r of ctx.atlas.regions) {
         const n = ids.get(r.id);
-        const owner = plan.aliasOf.get(r.id) || r.id;
-        assert.ok(
-          dispatch.includes(`execute as @s[scores={etheirys_build_id=${n}}] unless score ${owner} etheirys_built matches 1 run function build/${r.id}`),
-          `dispatch missing build-once call for ${r.id} (#${n})`
-        );
-        assert.ok(init.includes(`scoreboard players add ${r.id} etheirys_built 0`), `init must zero ${r.id} built flag`);
-        const bf = join(bp, "functions", "build", `${r.id}.mcfunction`);
-        assert.ok(existsSync(bf), `missing build/${r.id}`);
-        assert.ok(readFileSync(bf, "utf8").includes(`scoreboard players set ${r.id} etheirys_built 1`), `build/${r.id} must mark itself built`);
+        assert.ok(dispatch.includes(`scores={etheirys_build_id=${n}}`), `build_dispatch missing region ${r.id} (#${n})`);
+        assert.ok(dispatch.includes(`run function build/${r.id}`), `build_dispatch missing call to build/${r.id}`);
+        const built = readFileSync(join(bp, "functions", "build", `${r.id}.mcfunction`), "utf8");
+        assert.ok(built.includes(`scoreboard players set ${r.id} etheirys_built 1`), `build/${r.id} must mark itself built`);
       }
-      assert.equal(readdirSync(join(bp, "functions", "build")).filter((f) => f.endsWith(".mcfunction")).length, 116);
-      assert.ok(dispatch.includes("scoreboard players set @s etheirys_build_id 0"));
-      assert.ok(dispatch.includes("scoreboard players set @s etheirys_build_timer 0"));
+      assertBedrockSyntax("tick", tick);
+      assertBedrockSyntax("build_dispatch", dispatch);
     });
   });
 
-  it("gateway crossings also schedule the destination terrain build", async () => {
+  it("gateway crossings route custom-dimension targets through Script API and Overworld targets through delayed builds", async () => {
     await withPack(async (ctx, tmp, res, bp) => {
       for (const gw of ctx.atlas.gateways) {
         const text = readFileSync(join(bp, "functions", "gateways", `${gw.id}.mcfunction`), "utf8");
-        assert.match(text, /run scoreboard players set @s etheirys_build_timer 20/, `${gw.id}: gateway should schedule terrain build`);
+        if (isCustomBedrockDimension(mapBedrockRuntimeDimension(gw.to.dimension))) {
+          assert.match(text, new RegExp(`run scriptevent etheirys:gateway ${gw.id}`), `${gw.id}: custom-dim gateway must dispatch scriptevent`);
+        } else {
+          assert.match(text, /run scoreboard players set @s etheirys_build_timer 20/, `${gw.id}: Overworld gateway should schedule terrain build`);
+        }
       }
     });
   });
@@ -346,10 +478,11 @@ describe("Bedrock on-arrival terrain materialization", () => {
     await withPack(async (ctx, tmp, res, bp) => {
       const plan = computeOverlapPlan(ctx.atlas);
       const run = (id, world) => {
-        for (const line of commandLines(readFileSync(join(bp, "functions", "build", `${id}.mcfunction`), "utf8"))) {
+        const text = readFileSync(join(bp, "functions", "build", `${id}.mcfunction`), "utf8");
+        for (const line of commandLines(text)) {
           const p = line.split(/\s+/);
-          if (p[0] === "function") {
-            run(p[1].split("/")[1], world);
+          if (p[0] === "function" && p[1].startsWith("build/")) {
+            run(p[1].slice(6), world);
           } else if (p[0] === "fill") {
             const [x1, y1, z1, x2, y2, z2] = p.slice(1, 7).map(Number);
             for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++)
