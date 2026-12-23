@@ -1,0 +1,19 @@
+{
+  "name": "etheirys-mc-region-builder",
+  "version": "0.1.0",
+  "description": "Full-world Minecraft datapack, dimensional gateway network, and pure-Node Anvil (.mca) region builder for Etheirys. Zero dependencies, Node 24 ESM.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "src/index.mjs",
+  "bin": {
+    "etheirys-mc-region-builder": "src/cli.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build:datapack": "node src/cli.mjs build-datapack --out out/etheirys_world",
+    "build:world": "node src/cli.mjs build-world-save --out out/Etheirys"
+  }
+}

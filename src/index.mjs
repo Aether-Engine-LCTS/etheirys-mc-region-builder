@@ -1,0 +1,44 @@
+// Public library exports for etheirys-mc-region-builder
+export { loadEtheirysContext, resolveSiblingPaths, resolveAtlasEra } from "./loaders.mjs";
+export {
+  TAG,
+  nbt,
+  encodeNbt,
+  decodeNbt,
+  unwrapNbt,
+  createLevelDatNbt,
+  writeLevelDat,
+  readLevelDat,
+} from "./nbt.mjs";
+export {
+  DATA_VERSION,
+  SECTOR_BYTES,
+  HEADER_BYTES,
+  MIN_Y,
+  MAX_Y,
+  chunkToRegion,
+  blockToChunk,
+  packPaletteIndices,
+  unpackPaletteIndices,
+  packHeightmap,
+  atlasBiomeToMcBiome,
+  getDimensionGatewayEndpoints,
+  buildChunkNbt,
+  encodeRegionBuffer,
+  writeRegionFile,
+  decodeRegionBuffer,
+  readRegionFile,
+  getBlockInChunk,
+} from "./anvil.mjs";
+export {
+  PACK_FORMAT,
+  ACTIVE_DIMENSIONS,
+  mapDimensionToRuntimeMc,
+  buildDatapack,
+} from "./datapack.mjs";
+export {
+  DEFAULT_HUB_REGIONS,
+  dimensionRegionDir,
+  buildRegion,
+  buildWorldSave,
+} from "./world-builder.mjs";
