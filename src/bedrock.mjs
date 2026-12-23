@@ -22,7 +22,7 @@ import {
   arrivalSurfaceY,
 } from "./bedrock-terrain.mjs";
 
-export const BEDROCK_PACK_VERSION = [0, 2, 0];
+export const BEDROCK_PACK_VERSION = [0, 3, 0];
 export const BEDROCK_BUILD_DELAY_TICKS = 20;
 export const BEDROCK_MIN_ENGINE_VERSION = [1, 21, 120];
 export const BEDROCK_DIMENSION_FORMAT_VERSION = "1.26.70";

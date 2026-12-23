@@ -114,3 +114,20 @@ npm test
 # or
 node --test test/*.test.mjs
 ```
+
+## CurseForge Survival Custom World Edition (v0.3.0)
+
+A pure **Survival**, **advancements-enabled** Java 1.21.4 world for CurseForge Custom Worlds:
+
+```bash
+node src/cli.mjs build-survival-world --out ./Etheirys-Survival-v0.3.0 [--settlements all|<csv>] [--radius <chunks>]
+```
+
+- `level.dat`: `GameType: 0` (Survival), `allowCommands: 0` (cheats off), `Difficulty: 2` (Normal), `DataPacks.Enabled: ["vanilla"]` with **no custom datapacks**, and vanilla noise `WorldGenSettings` for the Overworld, Nether and End, so ordinary Minecraft terrain generates outside the pre-built Etheirys chunks.
+- Every settlement in `etheirys-atlas-data` `data/settlements.json` gets pre-built terrain from `etheirys-world-source` plus a walkable 21x21 village stamp: plaza, four shelters with beds, village bell, campfire, torch posts and the settlement's job-site blocks.
+- Real vanilla `minecraft:villager` entities are written to `entities/r.<rx>.<rz>.mca` (1.17+ entity storage, same Anvil container) with `VillagerData` matching the settlement's professions and villager type and `PersistenceRequired: 1`.
+- Scale: ilm for ilm, yalm for yalm, malm for malm (1 yalm = 1 block, 1 malm = 1,760 yalms).
+- The save includes `HOW-TO-PLAY-SURVIVAL.txt` (coordinates and yalm/malm distances for navigating without cheats) and `CURSEFORGE-DESCRIPTION.md`.
+- Spawn is on the Thanalan crossroads just outside Ul'dah's western gate, standing on sandstone with open sky above.
+
+**Bedrock achievements-safe Survival:** no native LevelDB `.mcworld` is shipped yet. Convert `etheirys-survival-java-v0.3.0.zip` with **Chunker** (https://chunker.app), which carries over the Survival terrain and villagers without Behavior Packs, so Bedrock achievements stay enabled as long as cheats stay off. The `.mcaddon` in the same release is the separate Explorer/Dimensions edition (Behavior Pack + Beta APIs), which is not achievement-safe.

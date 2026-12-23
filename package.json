@@ -1,6 +1,6 @@
 {
   "name": "etheirys-mc-region-builder",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Full-world Minecraft datapack, native Bedrock 26.x custom dimensions + Script API add-on, dimensional gateway network, and pure-Node Anvil (.mca) region builder for Etheirys. Zero dependencies, Node 24 ESM.",
   "type": "module",
   "license": "MIT",

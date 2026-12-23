@@ -126,25 +126,25 @@ describe("Bedrock add-on: paired behavior + resource pack", () => {
         assert.equal(m.format_version, 2);
         assert.ok(isValidUuid(m.header.uuid));
         assert.deepEqual(m.header.version, BEDROCK_PACK_VERSION);
-        assert.deepEqual(m.header.version, [0, 2, 0]);
+        assert.deepEqual(m.header.version, [0, 3, 0]);
         assert.deepEqual(m.header.min_engine_version, BEDROCK_MIN_ENGINE_VERSION);
       }
       assert.equal(bm.modules.length, 2, "BP must declare data + script modules");
       assert.equal(bm.modules[0].type, "data");
-      assert.deepEqual(bm.modules[0].version, [0, 2, 0]);
+      assert.deepEqual(bm.modules[0].version, [0, 3, 0]);
       assert.equal(bm.modules[1].type, "script");
       assert.equal(bm.modules[1].language, "javascript");
       assert.equal(bm.modules[1].entry, "scripts/main.js");
-      assert.deepEqual(bm.modules[1].version, [0, 2, 0]);
+      assert.deepEqual(bm.modules[1].version, [0, 3, 0]);
       assert.equal(rm.modules[0].type, "resources");
-      assert.deepEqual(rm.modules[0].version, [0, 2, 0]);
+      assert.deepEqual(rm.modules[0].version, [0, 3, 0]);
 
       assert.ok(Array.isArray(bm.dependencies) && bm.dependencies.length === 2);
       const rpDep = bm.dependencies.find((d) => d.uuid);
       const scriptDep = bm.dependencies.find((d) => d.module_name === "@minecraft/server");
       assert.ok(rpDep, "BP must depend on RP UUID");
       assert.equal(rpDep.uuid, rm.header.uuid, "BP must depend on the RP header UUID");
-      assert.deepEqual(rpDep.version, [0, 2, 0]);
+      assert.deepEqual(rpDep.version, [0, 3, 0]);
       assert.ok(scriptDep, "BP must depend on @minecraft/server");
       assert.equal(scriptDep.version, BEDROCK_SCRIPT_SERVER_VERSION);
 
@@ -172,7 +172,7 @@ describe("Bedrock add-on: paired behavior + resource pack", () => {
     await withPack(async (ctx, tmp, res, bp, rp) => {
       assert.deepEqual(JSON.parse(readFileSync(join(rp, "texts", "languages.json"), "utf8")), ["en_US"]);
       const lang = readFileSync(join(rp, "texts", "en_US.lang"), "utf8");
-      assert.match(lang, /^pack\.name=Etheirys World Explorer \(Bedrock\) v0\.2\.0$/m);
+      assert.match(lang, /^pack\.name=Etheirys World Explorer \(Bedrock\) v0\.3\.0$/m);
       assert.match(lang, /^pack\.description=.+/m);
       for (const r of ctx.atlas.regions) assert.ok(lang.includes(`etheirys.region.${r.id}=`), `lang missing region ${r.id}`);
       for (const g of ctx.atlas.gateways) assert.ok(lang.includes(`etheirys.gateway.${g.id}=`), `lang missing gateway ${g.id}`);

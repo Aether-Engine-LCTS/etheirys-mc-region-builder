@@ -4,11 +4,13 @@
 //   node src/cli.mjs build-region --dimension <dim> --region <regionId> --radius <chunks> --out <dir> [--era <eraId>]
 //   node src/cli.mjs build-world-save --out <dir> [--era <eraId>] [--regions <comma-separated-ids|hubs>] [--radius <chunks>]
 //   node src/cli.mjs build-bedrock-pack --out <dir> [--era <eraId>]
+//   node src/cli.mjs build-survival-world --out <dir> [--settlements all|<csv>] [--radius <chunks>] [--era <eraId>]
 import { resolve } from "node:path";
 import { loadEtheirysContext } from "./loaders.mjs";
 import { buildDatapack } from "./datapack.mjs";
 import { buildRegion, buildWorldSave, DEFAULT_HUB_REGIONS } from "./world-builder.mjs";
 import { buildBedrockPack } from "./bedrock.mjs";
+import { buildSurvivalWorld } from "./survival-builder.mjs";
 
 function parseArgs(argv) {
   const cmd = argv[0];
@@ -118,6 +120,18 @@ async function main() {
   if (cmd === "build-bedrock-pack") {
     const res = buildBedrockPack(ctx, outDir);
     console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (cmd === "build-survival-world") {
+    const res = buildSurvivalWorld({
+      ctx,
+      outDir,
+      settlements: flags.settlements || "all",
+      radius: flags.radius !== undefined ? Number(flags.radius) : 1,
+      levelName: flags.name || "Etheirys Survival",
+    });
+    console.log(JSON.stringify({ outDir, spawn: res.spawn, totals: res.totals, rules: res.rules }, null, 2));
     return;
   }
 

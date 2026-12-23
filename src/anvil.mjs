@@ -506,7 +506,7 @@ export function writeRegionFile(filePath, chunks) {
 }
 
 /** Decode an Anvil .mca Buffer back into parsed chunk NBT structures. */
-export function decodeRegionBuffer(buf) {
+export function decodeRegionBuffer(buf, opts = {}) {
   if (buf.length < HEADER_BYTES) {
     throw new Error(`Invalid .mca buffer: expected >= ${HEADER_BYTES} bytes, got ${buf.length}`);
   }
@@ -537,10 +537,17 @@ export function decodeRegionBuffer(buf) {
     const rawNbt = inflateSync(compressed);
     const decoded = decodeNbt(rawNbt);
     const root = decoded.value;
-    const chunkX = root.value.xPos.value;
-    const chunkZ = root.value.zPos.value;
     const localX = index % 32;
     const localZ = Math.floor(index / 32);
+    // Terrain chunks carry xPos/zPos; entity chunks (1.17+) carry Position: [cx, cz].
+    // Callers may pass the absolute region origin via opts, otherwise derive from the slot only.
+    let chunkX = root.value.xPos?.value;
+    let chunkZ = root.value.zPos?.value;
+    if (chunkX === undefined || chunkZ === undefined) {
+      const pos = root.value.Position?.value;
+      if (pos) { chunkX = pos[0]; chunkZ = pos[1]; }
+      else { chunkX = (opts.regionX ?? 0) * 32 + localX; chunkZ = (opts.regionZ ?? 0) * 32 + localZ; }
+    }
 
     chunks.set(`${chunkX},${chunkZ}`, {
       chunkX,

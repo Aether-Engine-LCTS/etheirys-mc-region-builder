@@ -60,3 +60,11 @@ export {
   buildPackIconPng,
   buildBedrockPack,
 } from "./bedrock.mjs";
+export {
+  SURVIVAL_VERSION,
+  createSurvivalLevelDatNbt,
+  buildSurvivalWorld,
+  stampSettlement,
+  selectSettlements,
+} from "./survival-builder.mjs";
+export { createVillagerNbt, buildEntityChunkNbt, writeEntityRegions, readEntityRegionFile, deterministicUuidInts } from "./entities.mjs";
