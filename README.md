@@ -61,21 +61,37 @@ In-game commands:
 node src/cli.mjs build-datapack --out out/etheirys_world --era era-07-dawntrail
 ```
 
-### 3. Build the Native Bedrock Behavior Pack
+### 3. Build the Native Bedrock Add-on (Behavior Pack + Resource Pack)
 
 ```bash
-node src/cli.mjs build-bedrock-pack --out out/etheirys_bedrock_bp
+node src/cli.mjs build-bedrock-pack --out out/etheirys_bedrock
 ```
 
-Writes a Bedrock behavior pack (`manifest.json` with `format_version: 2`, deterministic UUIDs, `pack_icon.png`) with Bedrock-syntax functions:
-- `/function visit/<region_id>` for all 116 regions (`tp @s` + `titleraw`/`tellraw` with name, expansion, dimension, coordinates)
-- `/function gateways/<gateway_id>` (and `<gateway_id>_return`) for all 16 gateways, gated by each player's `etheirys_era` score
+Writes **two sibling folders** into the output directory (v0.1.1+):
+
+```
+out/etheirys_bedrock/
+  etheirys_bp/   Behavior pack: manifest.json (depends on etheirys_rp), pack_icon.png, functions/...
+  etheirys_rp/   Resource pack: manifest.json (type "resources"), pack_icon.png, texts/languages.json, texts/en_US.lang
+```
+
+Zip `etheirys_bp/` and `etheirys_rp/` together, with both folders at the zip root, and name it `.mcaddon`. Double-clicking it imports **both** packs into Bedrock in one shot. The v0.1.1 release ships this as `etheirys-bedrock-v0.1.1.mcaddon`.
+
+Bedrock-syntax functions:
+- `/function visit/<region_id>` for all 116 regions: `tp @s` + `titleraw`/`tellraw`, then schedules the region's terrain build (`etheirys_build_id`, `etheirys_build_timer 20`)
+- `/function build/<region_id>` for all 116 regions: stamps or rebuilds that region's terrain and landmark at its atlas coordinates
+- `/function gateways/<gateway_id>` (and `<gateway_id>_return`) for all 16 gateways, gated by each player's `etheirys_era` score; crossings also schedule the destination terrain
 - `/function era/<era_id>` for all 8 Eras
 - `/function help`
+- `functions/tick.json` runs `etheirys_init` and `tick`. `tick` counts the timer down and, when it reaches 1 (about 1 second after arrival, once Bedrock has streamed in the destination chunks), runs `build_dispatch`, which calls `build/<region>` **only if that region has not been built yet** (tracked per region on the `etheirys_built` scoreboard). After that it places the player on the new surface and resets the timer.
 
-Native Bedrock only has the Overworld, Nether and The End, so non-Source regions/gateway endpoints are placed at their atlas coordinates in the Overworld and say so in chat. For all 5 custom dimensions with the compiled `.mca` terrain on Bedrock, run the Java world on Paper + GeyserMC + Floodgate (see the Geyser bundle in the v0.1.0 release).
+What gets built:
+- **17 signature hubs** (Ul'dah, Copperbell Mines, Crystal Tower, Tam-Tara Deepcroft, Lost City of Amdapor, Amdapor Keep, Ishgard, Kugane, Tuliyollal, Weeping City of Mhach, Manderville Gold Saucer, Floating City of Nym, Sylphlands, Crystarium, Fell Court of Troia, Mare Lamentorum, Ultima Thule) get distinctive terrain and landmarks, for example Ul'dah's circular limestone curtain walls and golden plaza, Copperbell's tiered quarry pit with ore veins and timber supports, and Mhach's ruins with a Void rift.
+- **The other 99 regions** get a biome-matched pad (about 33x33) with a lantern marker. Palettes come from `etheirys-world-source` `sampleColumn` plus the atlas biome and dimension.
+- Every build clears water and terrain above the pad and lays a solid foundation below it, so you never arrive in an ocean or a void.
+- Only Bedrock block IDs are used, and every `/fill` is at most 32,768 blocks (checked by the tests).
 
-Zip the pack's contents (with `manifest.json` at the zip root) as `.mcpack` to double-click import it.
+Native Bedrock only has the Overworld, Nether and The End, so non-Source regions/gateway endpoints are placed at their atlas coordinates in the Overworld and say so in chat. Regions from different dimensions that share atlas coordinates (Crystarium, Troia, Mare Lamentorum, Ultima Thule and others at 0,0) therefore share one Overworld spot, and visiting one of them re-stamps it. For all 5 custom dimensions with the compiled `.mca` terrain on Bedrock, run the Java world on Paper + GeyserMC + Floodgate (see the Geyser bundle in the release).
 
 ### 4. Build Custom `.mca` Chunks for Any Single Region
 

@@ -36,7 +36,7 @@ Commands:
   build-datapack   --out <dir> [--era <eraId>]
   build-region     --dimension <dim> --region <regionId> --radius <chunks> --out <dir> [--era <eraId>]
   build-world-save --out <dir> [--era <eraId>] [--regions <comma-separated-ids|hubs>] [--radius <chunks>]
-  build-bedrock-pack --out <dir> [--era <eraId>]
+  build-bedrock-pack --out <dir> [--era <eraId>]   (writes <dir>/etheirys_bp + <dir>/etheirys_rp)
 
 Global options:
   --world-source <dir>   Path to etheirys-world-source (default: ../etheirys-world-source)

@@ -1,12 +1,27 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { inflateSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { loadEtheirysContext } from "../src/loaders.mjs";
-import { buildBedrockPack, buildBedrockManifest, deterministicUuid, isValidUuid } from "../src/bedrock.mjs";
+import {
+  buildBedrockPack,
+  buildBedrockManifest,
+  buildBedrockResourceManifest,
+  deterministicUuid,
+  isValidUuid,
+} from "../src/bedrock.mjs";
+import {
+  BEDROCK_BLOCK_IDS,
+  BEDROCK_FILL_LIMIT,
+  JAVA_ONLY_BLOCK_IDS,
+  SIGNATURE_HUBS,
+  arrivalSurfaceY,
+  computeOverlapPlan,
+  regionNumericIds,
+} from "../src/bedrock-terrain.mjs";
 import { buildWorldSave, DEFAULT_HUB_REGIONS } from "../src/world-builder.mjs";
 
 const NEW_HUBS = ["weeping_city_of_mhach", "manderville_gold_saucer", "floating_city_of_nym", "sylphlands"];
@@ -18,72 +33,140 @@ function commandLines(text) {
     .filter((l) => l && !l.startsWith("#"));
 }
 
+function walk(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) out.push(...walk(p));
+    else out.push(p);
+  }
+  return out;
+}
+
+const ALLOWED_VERBS = ["tp", "teleport", "tellraw", "titleraw", "scoreboard", "execute", "function", "fill", "setblock"];
+
 function assertBedrockSyntax(file, text) {
   for (const line of commandLines(text)) {
     assert.ok(!line.startsWith("/"), `${file}: function lines must not start with '/': ${line}`);
     assert.ok(!/\bexecute\b.*\bin\s+(minecraft|etheirys):/.test(line), `${file}: Java-only 'execute in <dim>' found: ${line}`);
     assert.ok(!/\bif score\b/.test(line), `${file}: Java-style 'if score' comparison found: ${line}`);
+    assert.ok(!/minecraft:/.test(line), `${file}: namespaced Java-style id found: ${line}`);
+    if (/^(fill|setblock)\b/.test(line.replace(/^(?:execute\b.*?\brun\s+)+/, ""))) {
+      assert.ok(!/\[/.test(line), `${file}: block states are not allowed in Bedrock fills: ${line}`);
+    }
     const m = line.match(/^(tellraw|titleraw)\s+\S+(?:\s+(?:title|subtitle|actionbar))?\s+(\{.*\})$/);
     if (/^(tellraw|titleraw)\b/.test(line)) {
       assert.ok(m, `${file}: malformed tellraw/titleraw: ${line}`);
       const json = JSON.parse(m[2]);
       assert.ok(Array.isArray(json.rawtext), `${file}: Bedrock tellraw/titleraw must use {"rawtext":[...]}: ${line}`);
-      assert.ok(!("text" in json) || json.rawtext, `${file}: Java-style tellraw root 'text'`);
     }
-    const verb = line.split(/\s+/)[0];
-    assert.ok(
-      ["tp", "teleport", "tellraw", "titleraw", "scoreboard", "execute", "function"].includes(verb),
-      `${file}: unexpected command '${verb}'`
-    );
+    // Strip leading 'execute ... run ' prefixes to find the effective verb.
+    const effective = line.replace(/^(?:execute\b.*?\brun\s+)+/, "");
+    const verb = effective.split(/\s+/)[0];
+    assert.ok(ALLOWED_VERBS.includes(verb), `${file}: unexpected command '${verb}' in: ${line}`);
   }
 }
 
-describe("Bedrock Behavior Pack Builder", () => {
-  it("writes a format_version 2 manifest with deterministic valid UUIDs and a valid PNG icon", async () => {
-    const ctx = await loadEtheirysContext({ era: "era-07-dawntrail" });
-    const tmp = mkdtempSync(join(tmpdir(), "etheirys-bedrock-"));
-    try {
-      const res = buildBedrockPack(ctx, tmp);
-      const manifest = JSON.parse(readFileSync(join(tmp, "manifest.json"), "utf8"));
-      assert.equal(manifest.format_version, 2);
-      assert.ok(isValidUuid(manifest.header.uuid));
-      assert.equal(manifest.modules.length, 1);
-      assert.equal(manifest.modules[0].type, "data");
-      assert.ok(isValidUuid(manifest.modules[0].uuid));
-      assert.notEqual(manifest.header.uuid, manifest.modules[0].uuid);
-      assert.deepEqual(manifest.header.min_engine_version, [1, 21, 0]);
-      assert.deepEqual(manifest.header.version, [0, 1, 0]);
-      assert.ok(manifest.header.name && manifest.header.description);
-      // deterministic
-      assert.deepEqual(buildBedrockManifest(ctx), manifest);
-      assert.equal(deterministicUuid("x"), deterministicUuid("x"));
-      assert.equal(res.header_uuid, manifest.header.uuid);
+function fillVolume(line) {
+  const effective = line.replace(/^(?:execute\b.*?\brun\s+)+/, "");
+  const p = effective.split(/\s+/);
+  if (p[0] !== "fill") return null;
+  assert.equal(p.length, 8, `fill must be 'fill x1 y1 z1 x2 y2 z2 block' with no states/modes: ${line}`);
+  const n = p.slice(1, 7).map(Number);
+  assert.ok(n.every(Number.isInteger), `fill coordinates must be integers: ${line}`);
+  return { volume: (Math.abs(n[3] - n[0]) + 1) * (Math.abs(n[4] - n[1]) + 1) * (Math.abs(n[5] - n[2]) + 1), block: p[7], ys: [n[1], n[4]] };
+}
 
-      const png = readFileSync(join(tmp, "pack_icon.png"));
-      assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-      assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
-      const idatLen = png.readUInt32BE(33);
-      assert.equal(png.subarray(37, 41).toString("ascii"), "IDAT");
-      const inflated = inflateSync(png.subarray(41, 41 + idatLen));
-      assert.equal(inflated.length, (64 * 4 + 1) * 64);
+async function withPack(fn) {
+  const ctx = await loadEtheirysContext({ era: "era-07-dawntrail" });
+  const tmp = mkdtempSync(join(tmpdir(), "etheirys-bedrock-"));
+  try {
+    const res = buildBedrockPack(ctx, tmp);
+    return await fn(ctx, tmp, res, join(tmp, "etheirys_bp"), join(tmp, "etheirys_rp"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function assertPng(path) {
+  const png = readFileSync(path);
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
+  const idatLen = png.readUInt32BE(33);
+  assert.equal(png.subarray(37, 41).toString("ascii"), "IDAT");
+  const inflated = inflateSync(png.subarray(41, 41 + idatLen));
+  assert.equal(inflated.length, (64 * 4 + 1) * 64);
+}
+
+describe("Bedrock add-on: paired behavior + resource pack", () => {
+  it("writes etheirys_bp/ and etheirys_rp/ with valid format_version 2 manifests, UUIDs, and BP -> RP dependency", async () => {
+    await withPack(async (ctx, tmp, res, bp, rp) => {
+      assert.deepEqual(readdirSync(tmp).sort(), ["etheirys_bp", "etheirys_rp"]);
+      const bm = JSON.parse(readFileSync(join(bp, "manifest.json"), "utf8"));
+      const rm = JSON.parse(readFileSync(join(rp, "manifest.json"), "utf8"));
+      for (const m of [bm, rm]) {
+        assert.equal(m.format_version, 2);
+        assert.ok(isValidUuid(m.header.uuid));
+        assert.ok(isValidUuid(m.modules[0].uuid));
+        assert.notEqual(m.header.uuid, m.modules[0].uuid);
+        assert.deepEqual(m.header.version, [0, 1, 1]);
+        assert.deepEqual(m.modules[0].version, [0, 1, 1]);
+        assert.deepEqual(m.header.min_engine_version, [1, 21, 0]);
+      }
+      assert.equal(bm.modules[0].type, "data");
+      assert.equal(rm.modules[0].type, "resources");
+      assert.ok(Array.isArray(bm.dependencies) && bm.dependencies.length === 1);
+      assert.equal(bm.dependencies[0].uuid, rm.header.uuid, "BP must depend on the RP header UUID");
+      assert.deepEqual(bm.dependencies[0].version, rm.header.version);
+      const all = [bm.header.uuid, bm.modules[0].uuid, rm.header.uuid, rm.modules[0].uuid];
+      assert.equal(new Set(all).size, 4, "all pack UUIDs must be distinct");
+      assert.deepEqual(buildBedrockManifest(ctx), bm);
+      assert.deepEqual(buildBedrockResourceManifest(ctx), rm);
+      assert.equal(deterministicUuid("x"), deterministicUuid("x"));
+      assert.equal(res.header_uuid, bm.header.uuid);
+      assert.equal(res.resource_header_uuid, rm.header.uuid);
+      assertPng(join(bp, "pack_icon.png"));
+      assertPng(join(rp, "pack_icon.png"));
+    });
+  });
+
+  it("resource pack has texts/languages.json [en_US] and texts/en_US.lang with pack + region + gateway strings", async () => {
+    await withPack(async (ctx, tmp, res, bp, rp) => {
+      assert.deepEqual(JSON.parse(readFileSync(join(rp, "texts", "languages.json"), "utf8")), ["en_US"]);
+      const lang = readFileSync(join(rp, "texts", "en_US.lang"), "utf8");
+      assert.match(lang, /^pack\.name=Etheirys World Explorer \(Bedrock\) v0\.1\.1$/m);
+      assert.match(lang, /^pack\.description=.+/m);
+      for (const r of ctx.atlas.regions) assert.ok(lang.includes(`etheirys.region.${r.id}=`), `lang missing region ${r.id}`);
+      for (const g of ctx.atlas.gateways) assert.ok(lang.includes(`etheirys.gateway.${g.id}=`), `lang missing gateway ${g.id}`);
+    });
+  });
+
+  it("removes a stale v0.1.0 root-level behavior pack layout when rebuilding into the same folder", async () => {
+    const ctx = await loadEtheirysContext({ era: "era-07-dawntrail" });
+    const tmp = mkdtempSync(join(tmpdir(), "etheirys-bedrock-stale-"));
+    try {
+      execFileSync("mkdir", ["-p", join(tmp, "functions")]);
+      execFileSync("touch", [join(tmp, "manifest.json")]);
+      buildBedrockPack(ctx, tmp);
+      assert.deepEqual(readdirSync(tmp).sort(), ["etheirys_bp", "etheirys_rp"]);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+});
 
+describe("Bedrock behavior pack functions", () => {
   it("emits visit functions for all atlas regions, gateway functions for all gateways, era functions for all 8 eras, and help", async () => {
-    const ctx = await loadEtheirysContext({ era: "era-07-dawntrail" });
-    const tmp = mkdtempSync(join(tmpdir(), "etheirys-bedrock-"));
-    try {
-      const res = buildBedrockPack(ctx, tmp);
+    await withPack(async (ctx, tmp, res, bp) => {
       assert.equal(ctx.atlas.regions.length, 116);
       assert.equal(ctx.atlas.gateways.length, 16);
       assert.equal(ctx.atlas.eras.length, 8);
+      const plan = computeOverlapPlan(ctx.atlas);
 
-      const visits = readdirSync(join(tmp, "functions", "visit")).filter((f) => f.endsWith(".mcfunction"));
+      const visits = readdirSync(join(bp, "functions", "visit")).filter((f) => f.endsWith(".mcfunction"));
       assert.equal(visits.length, 116);
       for (const r of ctx.atlas.regions) {
-        const f = join(tmp, "functions", "visit", `${r.id}.mcfunction`);
+        const f = join(bp, "functions", "visit", `${r.id}.mcfunction`);
         assert.ok(existsSync(f), `missing visit function for ${r.id}`);
         const text = readFileSync(f, "utf8");
         const tp = commandLines(text).find((l) => l.startsWith("tp @s "));
@@ -91,6 +174,7 @@ describe("Bedrock Behavior Pack Builder", () => {
         const [, , x, y, z] = tp.split(/\s+/);
         assert.equal(Number(x), Math.round(r.center.x));
         assert.equal(Number(z), Math.round(r.center.z));
+        assert.equal(Number(y), arrivalSurfaceY(ctx.atlas, plan, r) + 2);
         assert.ok(Number(y) >= -60 && Number(y) <= 315);
         assert.ok(text.includes(r.name), `${r.id}: name missing`);
         if (r.dimension !== "etheirys:source") {
@@ -98,47 +182,44 @@ describe("Bedrock Behavior Pack Builder", () => {
         }
         assertBedrockSyntax(`visit/${r.id}`, text);
       }
-      for (const id of NEW_HUBS) assert.ok(existsSync(join(tmp, "functions", "visit", `${id}.mcfunction`)));
+      for (const id of NEW_HUBS) assert.ok(existsSync(join(bp, "functions", "visit", `${id}.mcfunction`)));
 
-      const gwFiles = readdirSync(join(tmp, "functions", "gateways")).filter((f) => f.endsWith(".mcfunction"));
+      const gwFiles = readdirSync(join(bp, "functions", "gateways")).filter((f) => f.endsWith(".mcfunction"));
       for (const gw of ctx.atlas.gateways) {
-        const f = join(tmp, "functions", "gateways", `${gw.id}.mcfunction`);
+        const f = join(bp, "functions", "gateways", `${gw.id}.mcfunction`);
         assert.ok(existsSync(f), `missing gateway function for ${gw.id}`);
         const text = readFileSync(f, "utf8");
         assert.ok(text.includes(gw.stability), `${gw.id}: stability missing`);
         assert.ok(commandLines(text).some((l) => /run tp @s /.test(l)), `${gw.id}: missing tp`);
         assertBedrockSyntax(`gateways/${gw.id}`, text);
         if (gw.bidirectional) {
-          const rf = join(tmp, "functions", "gateways", `${gw.id}_return.mcfunction`);
+          const rf = join(bp, "functions", "gateways", `${gw.id}_return.mcfunction`);
           assert.ok(existsSync(rf));
           assertBedrockSyntax(`gateways/${gw.id}_return`, readFileSync(rf, "utf8"));
         }
       }
       assert.equal(gwFiles.filter((f) => ctx.atlas.gateways.some((g) => `${g.id}.mcfunction` === f)).length, 16);
 
-      const eras = readdirSync(join(tmp, "functions", "era")).filter((f) => f.endsWith(".mcfunction"));
+      const eras = readdirSync(join(bp, "functions", "era")).filter((f) => f.endsWith(".mcfunction"));
       assert.equal(eras.length, 8);
       for (const e of ctx.atlas.eras) {
-        const text = readFileSync(join(tmp, "functions", "era", `${e.id}.mcfunction`), "utf8");
+        const text = readFileSync(join(bp, "functions", "era", `${e.id}.mcfunction`), "utf8");
         assert.ok(text.includes("scoreboard objectives add etheirys_era dummy"));
         assert.ok(text.includes(`scoreboard players set @s etheirys_era ${e.index}`));
         assertBedrockSyntax(`era/${e.id}`, text);
       }
 
-      assert.ok(existsSync(join(tmp, "functions", "help.mcfunction")));
-      assertBedrockSyntax("help", readFileSync(join(tmp, "functions", "help.mcfunction"), "utf8"));
-      assertBedrockSyntax("etheirys_init", readFileSync(join(tmp, "functions", "etheirys_init.mcfunction"), "utf8"));
-      assert.deepEqual(JSON.parse(readFileSync(join(tmp, "functions", "tick.json"), "utf8")).values, ["etheirys_init"]);
+      assert.ok(existsSync(join(bp, "functions", "help.mcfunction")));
+      assertBedrockSyntax("help", readFileSync(join(bp, "functions", "help.mcfunction"), "utf8"));
+      assertBedrockSyntax("etheirys_init", readFileSync(join(bp, "functions", "etheirys_init.mcfunction"), "utf8"));
 
       assert.equal(res.regionVisitCount, 116);
       assert.equal(res.gatewayCount, 16);
       assert.equal(res.eraCount, 8);
-    } finally {
-      rmSync(tmp, { recursive: true, force: true });
-    }
+    });
   });
 
-  it("CLI build-bedrock-pack writes the pack", async () => {
+  it("CLI build-bedrock-pack writes both etheirys_bp/ and etheirys_rp/", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "etheirys-bedrock-cli-"));
     try {
       const out = execFileSync(process.execPath, [join(import.meta.dirname, "..", "src", "cli.mjs"), "build-bedrock-pack", "--out", join(tmp, "pack")], {
@@ -146,10 +227,207 @@ describe("Bedrock Behavior Pack Builder", () => {
       });
       const res = JSON.parse(out);
       assert.equal(res.regionVisitCount, 116);
-      assert.ok(existsSync(join(tmp, "pack", "manifest.json")));
+      assert.equal(res.regionBuildCount, 116);
+      assert.ok(existsSync(join(tmp, "pack", "etheirys_bp", "manifest.json")));
+      assert.ok(existsSync(join(tmp, "pack", "etheirys_rp", "manifest.json")));
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Bedrock on-arrival terrain materialization", () => {
+  it("every /fill and /setblock in every generated function uses valid Bedrock block ids, Bedrock syntax, and /fill volume <= 32,768", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      const files = walk(join(bp, "functions")).filter((f) => f.endsWith(".mcfunction"));
+      assert.ok(files.length >= 116 * 2);
+      let fills = 0;
+      let maxVol = 0;
+      for (const f of files) {
+        const rel = relative(bp, f);
+        const text = readFileSync(f, "utf8");
+        assertBedrockSyntax(rel, text);
+        for (const line of commandLines(text)) {
+          const fv = fillVolume(line);
+          if (fv) {
+            fills++;
+            maxVol = Math.max(maxVol, fv.volume);
+            assert.ok(fv.volume <= BEDROCK_FILL_LIMIT, `${rel}: /fill volume ${fv.volume} exceeds ${BEDROCK_FILL_LIMIT}: ${line}`);
+            assert.ok(BEDROCK_BLOCK_IDS.has(fv.block), `${rel}: block '${fv.block}' not a known Bedrock id: ${line}`);
+            assert.ok(!JAVA_ONLY_BLOCK_IDS.has(fv.block), `${rel}: Java/legacy block id '${fv.block}'`);
+            for (const y of fv.ys) assert.ok(y >= -64 && y <= 319, `${rel}: y ${y} outside Bedrock build range`);
+          }
+          const sb = line.replace(/^(?:execute\b.*?\brun\s+)+/, "").split(/\s+/);
+          if (sb[0] === "setblock") {
+            assert.equal(sb.length, 5, `${rel}: setblock must be 'setblock x y z block': ${line}`);
+            assert.ok(BEDROCK_BLOCK_IDS.has(sb[4]), `${rel}: block '${sb[4]}' not a known Bedrock id`);
+          }
+        }
+      }
+      assert.ok(fills > 500, `expected many fills, got ${fills}`);
+      assert.ok(maxVol <= BEDROCK_FILL_LIMIT);
+      assert.equal(res.maxFillVolume, maxVol);
+    });
+  });
+
+  it("visit/<region> schedules a chunk-load-safe delayed build (tp, build_id, timer 20, notice)", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      const ids = regionNumericIds(ctx.atlas);
+      const seen = new Set();
+      for (const r of ctx.atlas.regions) {
+        const lines = commandLines(readFileSync(join(bp, "functions", "visit", `${r.id}.mcfunction`), "utf8"));
+        const n = ids.get(r.id);
+        seen.add(n);
+        const tpIdx = lines.findIndex((l) => l.startsWith("tp @s "));
+        const idIdx = lines.indexOf(`scoreboard players set @s etheirys_build_id ${n}`);
+        const timerIdx = lines.indexOf("scoreboard players set @s etheirys_build_timer 20");
+        assert.ok(tpIdx >= 0 && idIdx > tpIdx && timerIdx > tpIdx, `${r.id}: visit must tp then schedule build id ${n} with timer 20`);
+        assert.ok(lines.some((l) => l.startsWith("tellraw @s") && /1 second/.test(l)), `${r.id}: missing 'materializes in 1 second' notice`);
+        assert.ok(!lines.some((l) => /^(fill|setblock)\b/.test(l)), `${r.id}: visit must not fill in the same tick as tp`);
+      }
+      assert.equal(seen.size, 116);
+      assert.equal(Math.min(...seen), 1);
+      assert.equal(Math.max(...seen), 116);
+    });
+  });
+
+  it("tick.json / tick.mcfunction / build_dispatch.mcfunction cover all 116 regions and build each once", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      const tickJson = JSON.parse(readFileSync(join(bp, "functions", "tick.json"), "utf8"));
+      assert.ok(tickJson.values.includes("tick"));
+      assert.ok(tickJson.values.includes("etheirys_init"));
+      for (const v of tickJson.values) assert.ok(existsSync(join(bp, "functions", `${v}.mcfunction`)), `tick.json references missing ${v}`);
+
+      const tick = commandLines(readFileSync(join(bp, "functions", "tick.mcfunction"), "utf8"));
+      const dispatchIdx = tick.indexOf("execute as @a[scores={etheirys_build_timer=1}] run function build_dispatch");
+      const decIdx = tick.indexOf("scoreboard players remove @a[scores={etheirys_build_timer=1..}] etheirys_build_timer 1");
+      assert.ok(dispatchIdx >= 0, "tick must dispatch when timer == 1");
+      assert.ok(decIdx > dispatchIdx, "tick must decrement timers after dispatching");
+      assertBedrockSyntax("tick", readFileSync(join(bp, "functions", "tick.mcfunction"), "utf8"));
+
+      const init = readFileSync(join(bp, "functions", "etheirys_init.mcfunction"), "utf8");
+      for (const obj of ["etheirys_build_id", "etheirys_build_timer", "etheirys_built"]) {
+        assert.ok(init.includes(`scoreboard objectives add ${obj} dummy`), `init missing objective ${obj}`);
+      }
+
+      const dispatchText = readFileSync(join(bp, "functions", "build_dispatch.mcfunction"), "utf8");
+      assertBedrockSyntax("build_dispatch", dispatchText);
+      const dispatch = commandLines(dispatchText);
+      const ids = regionNumericIds(ctx.atlas);
+      const plan = computeOverlapPlan(ctx.atlas);
+      for (const r of ctx.atlas.regions) {
+        const n = ids.get(r.id);
+        const owner = plan.aliasOf.get(r.id) || r.id;
+        assert.ok(
+          dispatch.includes(`execute as @s[scores={etheirys_build_id=${n}}] unless score ${owner} etheirys_built matches 1 run function build/${r.id}`),
+          `dispatch missing build-once call for ${r.id} (#${n})`
+        );
+        assert.ok(init.includes(`scoreboard players add ${r.id} etheirys_built 0`), `init must zero ${r.id} built flag`);
+        const bf = join(bp, "functions", "build", `${r.id}.mcfunction`);
+        assert.ok(existsSync(bf), `missing build/${r.id}`);
+        assert.ok(readFileSync(bf, "utf8").includes(`scoreboard players set ${r.id} etheirys_built 1`), `build/${r.id} must mark itself built`);
+      }
+      assert.equal(readdirSync(join(bp, "functions", "build")).filter((f) => f.endsWith(".mcfunction")).length, 116);
+      assert.ok(dispatch.includes("scoreboard players set @s etheirys_build_id 0"));
+      assert.ok(dispatch.includes("scoreboard players set @s etheirys_build_timer 0"));
+    });
+  });
+
+  it("gateway crossings also schedule the destination terrain build", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      for (const gw of ctx.atlas.gateways) {
+        const text = readFileSync(join(bp, "functions", "gateways", `${gw.id}.mcfunction`), "utf8");
+        assert.match(text, /run scoreboard players set @s etheirys_build_timer 20/, `${gw.id}: gateway should schedule terrain build`);
+      }
+    });
+  });
+
+  it("simulates every build/<region>: solid ground under the arrival point, air above, never ocean or void", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      const plan = computeOverlapPlan(ctx.atlas);
+      const run = (id, world) => {
+        for (const line of commandLines(readFileSync(join(bp, "functions", "build", `${id}.mcfunction`), "utf8"))) {
+          const p = line.split(/\s+/);
+          if (p[0] === "function") {
+            run(p[1].split("/")[1], world);
+          } else if (p[0] === "fill") {
+            const [x1, y1, z1, x2, y2, z2] = p.slice(1, 7).map(Number);
+            for (let x = Math.min(x1, x2); x <= Math.max(x1, x2); x++)
+              for (let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++)
+                for (let z = Math.min(z1, z2); z <= Math.max(z1, z2); z++) world.set(`${x},${y},${z}`, p[7]);
+          } else if (p[0] === "setblock") {
+            world.set(`${Number(p[1])},${Number(p[2])},${Number(p[3])}`, p[4]);
+          }
+        }
+      };
+      for (const r of ctx.atlas.regions) {
+        const world = new Map();
+        run(r.id, world);
+        const x = Math.round(r.center.x);
+        const z = Math.round(r.center.z);
+        const s = arrivalSurfaceY(ctx.atlas, plan, r);
+        const at = (y) => world.get(`${x},${y},${z}`);
+        let floor = null;
+        for (let y = s + 2; y > s - 20; y--) {
+          const b = at(y);
+          if (b !== undefined && b !== "air") {
+            floor = y;
+            break;
+          }
+        }
+        assert.ok(floor !== null, `${r.id}: no solid floor under arrival point (void)`);
+        assert.ok(floor < s + 2, `${r.id}: arrival point is inside a block`);
+        assert.equal(at(floor + 1), "air", `${r.id}: block above floor is not air`);
+        assert.equal(at(floor + 2), "air", `${r.id}: no headroom above floor`);
+        assert.notEqual(at(floor), "water", `${r.id}: arrival floor is water`);
+        for (let d = 1; d <= 3; d++) {
+          const b = at(floor - d);
+          assert.ok(b !== undefined && b !== "air" && b !== "water", `${r.id}: foundation missing ${d} below floor`);
+        }
+      }
+    });
+  });
+
+  it("17 signature hubs get distinctive architecture with their lore block palettes", async () => {
+    await withPack(async (ctx, tmp, res, bp) => {
+      assert.equal(SIGNATURE_HUBS.length, 17);
+      const blocksOf = (id) => {
+        const set = new Set();
+        for (const line of commandLines(readFileSync(join(bp, "functions", "build", `${id}.mcfunction`), "utf8"))) {
+          const p = line.split(/\s+/);
+          if (p[0] === "fill" || p[0] === "setblock") set.add(p[p.length - 1]);
+        }
+        return set;
+      };
+      const expect = {
+        uldah: ["sandstone", "calcite", "smooth_sandstone", "gold_block"],
+        copperbell_mines: ["sandstone", "copper_ore", "iron_ore", "oak_log"],
+        crystal_tower: ["amethyst_block", "quartz_block", "sea_lantern"],
+        weeping_city_of_mhach: ["mossy_stone_bricks", "blackstone", "obsidian", "crying_obsidian", "purple_stained_glass"],
+        manderville_gold_saucer: ["gold_block", "quartz_block", "sandstone"],
+        floating_city_of_nym: ["stone_bricks", "mossy_stone_bricks", "grass_block"],
+        sylphlands: ["grass_block", "red_mushroom_block", "brown_mushroom_block", "lantern"],
+        ishgard: ["snow", "stone_bricks"],
+        kugane: ["dark_oak_planks", "white_concrete"],
+        tuliyollal: ["smooth_sandstone", "red_wool"],
+        crystarium: ["smooth_quartz", "amethyst_block"],
+        fell_court_of_troia: ["blackstone", "polished_blackstone", "crying_obsidian"],
+        mare_lamentorum: ["light_gray_concrete_powder", "sea_lantern"],
+        ultima_thule: ["obsidian", "end_stone", "amethyst_block"],
+        tam_tara_deepcroft: ["mossy_cobblestone", "soul_lantern"],
+        lost_city_of_amdapor: ["smooth_quartz", "quartz_block"],
+        amdapor_keep: ["quartz_block", "mossy_stone_bricks"],
+      };
+      for (const id of SIGNATURE_HUBS) {
+        assert.ok(expect[id], `no palette expectation for hub ${id}`);
+        const blocks = blocksOf(id);
+        for (const b of expect[id]) assert.ok(blocks.has(b), `${id}: expected ${b}`);
+      }
+      assert.equal(res.signatureHubBuildCount, 17);
+      // Non-hub regions get a pad + marker
+      const generic = blocksOf("central_shroud");
+      assert.ok(generic.has("grass_block") && generic.has("lantern"));
+    });
   });
 });
 
