@@ -125,11 +125,20 @@ export function isValidUuid(s) {
 }
 
 export function buildBedrockManifest(ctx) {
+  const ver = BEDROCK_PACK_VERSION.join(".");
+  const atlas = ctx.atlas;
   return {
     format_version: 2,
     header: {
-      name: "pack.name",
-      description: "pack.description",
+      name: "Etheirys World Explorer (Bedrock) v" + ver + " (BP)",
+      description:
+        "Etheirys full-world explorer Behavior Pack: 5 native Bedrock dimensions, " +
+        atlas.regions.length +
+        " regions, " +
+        atlas.gateways.length +
+        " dimensional gateways, and " +
+        atlas.eras.length +
+        " Time-Travel Eras. Enable Beta APIs in Experiments.",
       uuid: deterministicUuid("bedrock-behavior-pack/header"),
       version: BEDROCK_PACK_VERSION,
       min_engine_version: BEDROCK_MIN_ENGINE_VERSION,
@@ -774,6 +783,9 @@ export function buildBedrockPack(ctx, outDir) {
   for (const e of atlas.eras) {
     emit(bp(`functions/era/${e.id}.mcfunction`), makeEraFunction(e, ctx.atlasEra.index));
   }
+
+  emit(bp("texts/languages.json"), JSON.stringify(["en_US"], null, 2) + "\n");
+  emit(bp("texts/en_US.lang"), buildBedrockLang(ctx));
 
   // ---- resource pack ----
   const rpManifest = buildBedrockResourceManifest(ctx);
