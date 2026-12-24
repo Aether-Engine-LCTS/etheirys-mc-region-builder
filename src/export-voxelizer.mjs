@@ -1,18 +1,19 @@
-// Streaming multi-layer FFXIV export voxelizer for Bedrock LevelDB (.mcworld) — v2.
+// Streaming multi-layer FFXIV export voxelizer for Bedrock LevelDB (.mcworld) — v3.
 //
-// v2 fixes (from the first in-game walkthrough of the Limsa cluster):
-//   - solid terrain: every ground column is filled down to a per-zone base floor, with solid
-//     cliff skirts down to the lowest 8-neighbour, so hills/cliffs never show sky through them.
-//   - multi-layer decks/bridges/overhangs stay thin slabs (3 blocks) when they float well above
-//     the ground layer below; stacked ground layers are filled solid between.
-//   - ocean: FFXIV sea is usually a flat collision plane (no water class). The sea level is
-//     detected per zone (water-class median, or a dominant flat plane within +-6 yalms of 0),
-//     sea-plane cells become water, seabed columns get water above them, and optionally every
-//     empty column in the zone's filled extent is flooded up to sea level over a seabed floor.
-//   - slope-aware, region-aware palettes (La Noscea / Limsa salt-limestone cliffs = calcite/diorite).
-//   - sky-plate filter: large, flat, disc-like collision plates floating high above the surfaces
-//     beneath them (e.g. the Limsa Y=76 disc) are removed from the top layer; objects standing on
-//     the plate go with it, and surfaces hidden beneath are restored from the stored lower layer.
+// v3 additions (consuming etheirys-ffxiv-exporter v3 output while staying 100% v2-compatible):
+//   - 20-class semantic material painting (material.u8.gz & layers-material.u8.gz): ships render as
+//     dark oak/spruce hulls with white wool sails instead of salt cliffs; Limsa roofs get prismarine;
+//     windows get glass; foliage gets leaves; aetherytes get sea_lantern/amethyst; fixtures glow.
+//   - True multi-layer 3D interiors (up to 8 stored layers from layers.f32.gz / layers-surface.u8.gz /
+//     layers-material.u8.gz): preserves multi-story interiors, ship decks + sails, arches, and bridges
+//     with hollow air headroom between floors instead of flattening to 2 layers.
+//   - LGB/SGB light source placement (lights.json): places warm shroomlight/glowstone and cool
+//     sea_lantern light blocks in air at extracted world light positions without overwriting solids.
+//   - Deep oceans: default seabedDepth bumped from 8 to 40 blocks (baseDepthBelowSea = 48) with
+//     subtle deterministic seabed relief so the Rhotano Sea feels like a real ocean.
+//
+// v2 foundation preserved:
+//   - Solid terrain with cliff skirts down to lowest 8-neighbour, void flat floor, sky-plate filter.
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -26,6 +27,41 @@ import {
 } from "./bedrock-leveldb.mjs";
 
 export const SURFACE = { VOID: 0, TERRAIN: 1, STRUCTURE: 2, WATER: 3 };
+
+// Matches MaterialClass enum in etheirys-ffxiv-exporter/src/EtheirysExporter/MaterialClassifier.cs
+export const MATERIAL = {
+  EMPTY: 0,
+  TERRAIN_DEFAULT: 1,
+  CLIFF_ROCK: 2,
+  SAND: 3,
+  SNOW: 4,
+  WATER: 5,
+  LAVA: 6,
+  STONE_WALL: 7,
+  MARBLE_QUARTZ: 8,
+  WOOD_TIMBER: 9,
+  SHIP_HULL: 10,
+  SAIL_CLOTH: 11,
+  ROOF_TILE: 12,
+  METAL_IRON: 13,
+  GLASS_WINDOW: 14,
+  FOLIAGE: 15,
+  CRYSTAL_AETHER: 16,
+  INTERIOR_FLOOR: 17,
+  ROAD_COBBLE: 18,
+  LIGHT_FIXTURE: 19,
+};
+
+// Thin visual materials that should be placed as 1-block shells rather than thick slabs.
+const THIN_MATERIALS = new Set([
+  MATERIAL.SAIL_CLOTH,
+  MATERIAL.GLASS_WINDOW,
+  MATERIAL.FOLIAGE,
+  MATERIAL.LIGHT_FIXTURE,
+  MATERIAL.CRYSTAL_AETHER,
+  MATERIAL.METAL_IRON,
+  MATERIAL.ROOF_TILE,
+]);
 
 // Region-themed Bedrock block palettes. cliff = exposed steep faces / skirts, shore = near sea level.
 const REGION_PALETTES = {
@@ -93,6 +129,90 @@ function patchPick(list, x, z, salt = 0) {
   return list[Math.min(list.length - 1, Math.floor(r * list.length))];
 }
 
+/**
+ * Map a v3 MaterialClass (0..19) to { surface, sub, deep, thin } Bedrock blocks.
+ * Returns null for EMPTY / TERRAIN_DEFAULT so region/slope/shore terrain logic applies.
+ */
+export function materialToBlocks(mat, pal, isLimsa, wx, wz) {
+  switch (mat) {
+    case MATERIAL.CLIFF_ROCK: {
+      const c = patchPick(isLimsa ? LIMSA_CITY.wall : pal.cliff, wx, wz, 5);
+      return { surface: c, sub: c, deep: pal.deep, thin: false };
+    }
+    case MATERIAL.SAND:
+      return { surface: "minecraft:sand", sub: "minecraft:sandstone", deep: pal.deep, thin: false };
+    case MATERIAL.SNOW:
+      return { surface: "minecraft:snow_block", sub: "minecraft:packed_ice", deep: pal.deep, thin: false };
+    case MATERIAL.WATER:
+      return { surface: "minecraft:water", sub: "minecraft:water", deep: pal.deep, thin: false };
+    case MATERIAL.LAVA:
+      return { surface: "minecraft:lava", sub: "minecraft:magma", deep: "minecraft:basalt", thin: false };
+    case MATERIAL.STONE_WALL: {
+      const c = isLimsa
+        ? patchPick(LIMSA_CITY.wall, wx, wz, 11)
+        : pick([pal.struct, "minecraft:stone_bricks", "minecraft:cobblestone"], wx, wz, 11);
+      return { surface: c, sub: c, deep: pal.deep, thin: false };
+    }
+    case MATERIAL.MARBLE_QUARTZ: {
+      const c = pick(["minecraft:smooth_quartz", "minecraft:quartz_block", "minecraft:calcite"], wx, wz, 12);
+      return { surface: c, sub: "minecraft:calcite", deep: pal.deep, thin: false };
+    }
+    case MATERIAL.WOOD_TIMBER: {
+      const c = pick(["minecraft:spruce_planks", "minecraft:oak_planks"], Math.floor(wx / 4), Math.floor(wz / 4), 13);
+      return { surface: c, sub: "minecraft:spruce_planks", deep: pal.deep, thin: false };
+    }
+    case MATERIAL.SHIP_HULL: {
+      const c = pick(["minecraft:dark_oak_planks", "minecraft:spruce_planks", "minecraft:dark_oak_planks"], Math.floor(wx / 3), Math.floor(wz / 3), 14);
+      return { surface: c, sub: "minecraft:dark_oak_planks", deep: "minecraft:spruce_planks", thin: false };
+    }
+    case MATERIAL.SAIL_CLOTH:
+      return { surface: "minecraft:white_wool", sub: "minecraft:white_wool", deep: "minecraft:white_wool", thin: true };
+    case MATERIAL.ROOF_TILE: {
+      const c = isLimsa
+        ? pick(LIMSA_CITY.trim, Math.floor(wx / 2), Math.floor(wz / 2), 15)
+        : pick(["minecraft:brick_block", "minecraft:deepslate_bricks"], Math.floor(wx / 3), Math.floor(wz / 3), 15);
+      return { surface: c, sub: c, deep: pal.deep, thin: true };
+    }
+    case MATERIAL.METAL_IRON: {
+      const c = pick(["minecraft:iron_block", "minecraft:deepslate_bricks"], wx, wz, 16);
+      return { surface: c, sub: "minecraft:deepslate_bricks", deep: pal.deep, thin: true };
+    }
+    case MATERIAL.GLASS_WINDOW:
+      return { surface: "minecraft:glass", sub: "minecraft:glass", deep: "minecraft:glass", thin: true };
+    case MATERIAL.FOLIAGE:
+      return { surface: "minecraft:oak_leaves", sub: "minecraft:oak_leaves", deep: "minecraft:oak_log", thin: true };
+    case MATERIAL.CRYSTAL_AETHER: {
+      const c = hash2(wx, wz, 18) < 0.45 ? "minecraft:sea_lantern" : "minecraft:amethyst_block";
+      return { surface: c, sub: "minecraft:amethyst_block", deep: "minecraft:amethyst_block", thin: true };
+    }
+    case MATERIAL.INTERIOR_FLOOR: {
+      const c = isLimsa
+        ? pick(["minecraft:oak_planks", "minecraft:smooth_quartz"], Math.floor(wx / 4), Math.floor(wz / 4), 19)
+        : pick(["minecraft:oak_planks", "minecraft:polished_andesite"], Math.floor(wx / 4), Math.floor(wz / 4), 19);
+      return { surface: c, sub: pal.sub, deep: pal.deep, thin: false };
+    }
+    case MATERIAL.ROAD_COBBLE: {
+      const c = isLimsa
+        ? pick(["minecraft:smooth_quartz", "minecraft:polished_diorite", "minecraft:calcite"], wx, wz, 20)
+        : pick(["minecraft:cobblestone", "minecraft:stone_bricks", "minecraft:andesite"], wx, wz, 20);
+      return { surface: c, sub: pal.sub, deep: pal.deep, thin: false };
+    }
+    case MATERIAL.LIGHT_FIXTURE:
+      return { surface: "minecraft:shroomlight", sub: "minecraft:glowstone", deep: pal.deep, thin: true };
+    default:
+      return null;
+  }
+}
+
+/** Pick a stateless Bedrock light block for an extracted LGB/SGB light source. */
+export function lightToBlock(light) {
+  const [r = 255, g = 220, b = 180] = Array.isArray(light?.color) ? light.color : [255, 220, 180];
+  if (b > r + 30) return "minecraft:sea_lantern";
+  const range = Number(light?.range) || 0;
+  const intensity = Number(light?.intensity) || 1;
+  return (range >= 14 || intensity >= 2.0) ? "minecraft:glowstone" : "minecraft:shroomlight";
+}
+
 function getOrCreateSubChunk(chunkObj, sy) {
   let sc = chunkObj.subChunks.get(sy);
   if (!sc) {
@@ -100,6 +220,14 @@ function getOrCreateSubChunk(chunkObj, sy) {
     chunkObj.subChunks.set(sy, sc);
   }
   return sc;
+}
+
+function getBlockInChunk(chunkObj, lx, wy, lz, minY, maxY) {
+  if (wy < minY || wy >= maxY) return 1; // treat out-of-bounds as non-air
+  const sy = wy >> 4;
+  const sc = chunkObj.subChunks.get(sy);
+  if (!sc) return 0;
+  return sc.blocks[(lx << 8) | (lz << 4) | (wy & 15)];
 }
 
 function setBlockInChunk(chunkObj, lx, wy, lz, blockName, minY, maxY, stats) {
@@ -122,22 +250,59 @@ function setBlockInChunk(chunkObj, lx, wy, lz, blockName, minY, maxY, stats) {
 function readGz(p) { return zlib.gunzipSync(fs.readFileSync(p)); }
 function toF32(b) { return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4); }
 
-/** Load a zone's export rasters into memory (one zone at a time). */
+/** Load a zone's export rasters (v2 or v3) and optional lights.json into memory (one zone at a time). */
 export function loadZoneRasters(zdir) {
   const hm = JSON.parse(fs.readFileSync(path.join(zdir, "heightmap.json"), "utf8"));
   const n = hm.width * hm.depth;
   const top = toF32(readGz(path.join(zdir, hm.file))).slice();
   const topS = new Uint8Array(readGz(path.join(zdir, hm.surfaceFile)));
+
+  let topM = null;
+  if (hm.materialFile && fs.existsSync(path.join(zdir, hm.materialFile))) {
+    topM = new Uint8Array(readGz(path.join(zdir, hm.materialFile)));
+  }
+
   let low = null, lowS = null, stored = 1;
+  let layersF32 = null, layersS = null, layersM = null;
   if (hm.layersFile && fs.existsSync(path.join(zdir, hm.layersFile))) {
     const lf = toF32(readGz(path.join(zdir, hm.layersFile)));
     stored = Math.floor(lf.length / n);
     if (stored >= 2) {
+      layersF32 = lf;
+      layersS = new Uint8Array(readGz(path.join(zdir, hm.layersSurfaceFile)));
       low = lf.slice(n, 2 * n);
-      lowS = new Uint8Array(readGz(path.join(zdir, hm.layersSurfaceFile))).slice(n, 2 * n);
+      lowS = layersS.slice(n, 2 * n);
+      if (hm.layersMaterialFile && fs.existsSync(path.join(zdir, hm.layersMaterialFile))) {
+        layersM = new Uint8Array(readGz(path.join(zdir, hm.layersMaterialFile)));
+      }
     }
   }
-  return { hm, width: hm.width, depth: hm.depth, n, top, topS, low, lowS, storedLayers: stored };
+
+  let lights = [];
+  const lightsPath = path.join(zdir, "lights.json");
+  if (fs.existsSync(lightsPath)) {
+    try {
+      const lj = JSON.parse(fs.readFileSync(lightsPath, "utf8"));
+      if (Array.isArray(lj.lights)) lights = lj.lights;
+    } catch { /* ignore malformed optional lights.json */ }
+  }
+
+  return {
+    hm,
+    width: hm.width,
+    depth: hm.depth,
+    n,
+    top,
+    topS,
+    topM,
+    low,
+    lowS,
+    layersF32,
+    layersS,
+    layersM,
+    storedLayers: stored,
+    lights,
+  };
 }
 
 /**
@@ -160,8 +325,6 @@ export function detectSeaLevel(r, { allowPlane = true } = {}) {
   if (water.length >= 200) {
     water.sort((a, b) => a - b);
     const med = water[Math.floor(water.length / 2)];
-    // Ocean/sea surfaces sit near Y=0 in FFXIV; water-class medians far from 0 are highland lakes,
-    // rivers or misclassified surfaces and must not drive ocean flooding.
     if (med >= -8 && med <= 8) return { seaY: med, method: "water-class", count: water.length };
   }
   if (!allowPlane || filled === 0) return null;
@@ -176,7 +339,6 @@ export function detectSeaLevel(r, { allowPlane = true } = {}) {
   let best = null;
   for (const [b, c] of hist) if (!best || c > best[1]) best = [b, c];
   if (!best || best[1] < 3000 || best[1] / filled < 0.08) return null;
-  // Flatness check: plane cells whose 4 neighbours are also plane cells.
   const lvl = best[0];
   let plane = 0, flat = 0;
   for (let j = 1; j < D - 1; j++) {
@@ -194,12 +356,11 @@ export function detectSeaLevel(r, { allowPlane = true } = {}) {
 }
 
 /**
- * Sky-plate filter. Finds connected components (4-neighbour, 8-neighbour tolerance for joins)
- * of exactly-flat cells that float > minGap above a stored lower surface, and marks disc-like
- * plates (large, compact, roundish or very flat & high) for removal.
+ * Sky-plate filter. Finds connected components of exactly-flat cells that float > minGap above
+ * a stored lower surface, and marks disc-like plates for removal.
  */
 export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 12, seaY = null, minAboveSea = 30 } = {}) {
-  const { top, topS, low, lowS, n, width: W, depth: D } = r;
+  const { top, topS, topM, low, lowS, layersM, n, width: W, depth: D } = r;
   if (!low) return { remove: null, plates: [] };
   const cand = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
@@ -241,8 +402,6 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
   const plates = [];
   for (const c of comps) {
     if (c.cells.length < minCells) continue;
-    // Grow across connected cells at the same exact height that lack a stored lower layer
-    // (still the same flat plate, just nothing recorded beneath them).
     {
       const inC = new Uint8Array(n);
       for (const k of c.cells) inC[k] = 1;
@@ -257,24 +416,21 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
           const kk = jj * W + ii;
           if (inC[kk] || !topS[kk] || Number.isNaN(top[kk])) continue;
           if (Math.abs(top[kk] - c.h) > 0.05) continue;
-          if (lowS[kk] && !Number.isNaN(low[kk]) && top[kk] - low[kk] >= minGap) continue; // belongs to another candidate component
+          if (lowS[kk] && !Number.isNaN(low[kk]) && top[kk] - low[kk] >= minGap) continue;
           inC[kk] = 1;
           c.cells.push(kk);
           grow.push(kk);
         }
       }
     }
-    if (c.cells.length > maxCells) continue; // huge flat expanses are real ground, not sky plates
+    if (c.cells.length > maxCells) continue;
     let imin = W, imax = -1, jmin = D, jmax = -1;
     for (const k of c.cells) { const i = k % W, j = (k - i) / W; if (i < imin) imin = i; if (i > imax) imax = i; if (j < jmin) jmin = j; if (j > jmax) jmax = j; }
     const bw = imax - imin + 1, bh = jmax - jmin + 1;
     const fill = c.cells.length / (bw * bh);
     const aspect = Math.max(bw, bh) / Math.min(bw, bh);
-    // Disc-like: compact bounding box, roughly round aspect, fill between ~0.45 and ~0.9 (a circle fills pi/4=0.785).
     const discLike = fill >= 0.45 && fill <= 0.92 && aspect <= 1.35 && Math.min(bw, bh) >= 24;
     if (!discLike) continue;
-    // Floating check: most cells on the plate's outer boundary must be void or differ from the plate
-    // height by > 8 (a real flat plaza/plateau continues into its surroundings at the same height).
     const inComp = new Uint8Array(n);
     for (const k of c.cells) inComp[k] = 1;
     let ring = 0, ringOdd = 0;
@@ -294,7 +450,6 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
     }
     const floatingFraction = ring ? ringOdd / ring : 0;
     if (floatingFraction < 0.6) continue;
-    // High in the sky: coastal platforms, piers and decks sit close to sea level; sky plates float far above it.
     const ref = seaY !== null ? seaY : 0;
     if (c.h < ref + minAboveSea) continue;
     for (const k of c.cells) remove[k] = 1;
@@ -302,8 +457,6 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
   }
   if (!plates.length) return { remove: null, plates: [] };
 
-  // Objects standing on a plate (their stored lower layer is the plate itself) are removed too;
-  // surfaces hidden beneath are restored from the stored lower layer where it is below the plate.
   let restored = 0, droppedObjects = 0, holes = 0;
   for (const p of plates) {
     const i0 = Math.max(0, p.imin - 2), i1 = Math.min(W - 1, p.imax + 2);
@@ -314,24 +467,31 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
         const k = j * W + i;
         if (!topS[k]) continue;
         if (remove[k]) {
-          if (lowS[k] && low[k] < p.height - 1) { top[k] = low[k]; topS[k] = lowS[k]; lowS[k] = 0; restored++; }
-          else { topS[k] = 0; holes++; }
+          if (lowS[k] && low[k] < p.height - 1) {
+            top[k] = low[k];
+            topS[k] = lowS[k];
+            if (topM && layersM) topM[k] = layersM[n + k];
+            lowS[k] = 0;
+            restored++;
+          } else {
+            topS[k] = 0;
+            if (topM) topM[k] = 0;
+            holes++;
+          }
           remove[k] = 2;
           continue;
         }
         if (top[k] > p.height + 0.5 && lowS[k] && Math.abs(low[k] - p.height) <= 0.05) {
-          // standing on the plate? require the plate nearby
           let near = false;
           for (let dj = -3; dj <= 3 && !near; dj++) for (let di = -3; di <= 3; di++) {
             const ii = i + di, jj = j + dj;
             if (ii < 0 || jj < 0 || ii >= W || jj >= D) continue;
             if (plateAt(jj * W + ii)) { near = true; break; }
           }
-          if (near) { topS[k] = 0; remove[k] = 3; droppedObjects++; }
+          if (near) { topS[k] = 0; if (topM) topM[k] = 0; remove[k] = 3; droppedObjects++; }
         }
       }
     }
-    // Fill holes left where the surface below the object was not stored: nearest restored neighbour.
     for (let pass = 0; pass < 64; pass++) {
       let changed = 0;
       for (let j = j0; j <= j1; j++) {
@@ -345,15 +505,19 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
             const kk = jj * W + ii;
             if (topS[kk] && (remove[kk] === 2 || remove[kk] === 4) && top[kk] < p.height - 1) { best = kk; break; }
           }
-          if (best !== null) { top[k] = top[best]; topS[k] = topS[best]; remove[k] = 4; changed++; restored++; }
+          if (best !== null) {
+            top[k] = top[best];
+            topS[k] = topS[best];
+            if (topM) topM[k] = topM[best];
+            remove[k] = 4;
+            changed++;
+            restored++;
+          }
         }
       }
       if (!changed) break;
     }
   }
-  // Surfaces whose stored lower layer is the plate itself (e.g. roofs sitting on the plate, or the
-  // plate hidden beneath a roof) would otherwise survive as decks/ground at plate height. Lower them
-  // onto the nearest restored surface below the plate.
   let plateLayerFixed = 0;
   for (const p of plates) {
     const i0 = Math.max(0, p.imin - 2), i1 = Math.min(W - 1, p.imax + 2);
@@ -409,15 +573,16 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
   fillOcean = true,
   floodExtent = "filled", // "filled" | "bounds" | "none"
   skyPlateFilter = true,
-  seabedDepth = 8,
-  baseDepthBelowSea = 16,
+  seabedDepth = 40,
+  baseDepthBelowSea = 48,
   maxSolidDepth = 64,
   deckGap = 6,
   dockMaxAboveSea = 10,
+  placeLights = true,
 } = {}) {
   const zdir = path.join(exportDir, zone.folder);
   const r = loadZoneRasters(zdir);
-  const { width: W, depth: D, n, top, topS, low, lowS } = r;
+  const { width: W, depth: D, n, top, topS, topM, low, lowS, layersF32, layersS, layersM, storedLayers, lights } = r;
   const originX = r.hm.originX, originZ = r.hm.originZ;
 
   const coastal = COASTAL_REGIONS.has(zone.region) || LIMSA_CITY_ZONES.has(zone.territoryId) || zone.territoryId === 136;
@@ -432,6 +597,14 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
   const wOx = zone.worldOriginX, wOz = zone.worldOriginZ;
   const toMc = (y) => Math.round(y + yOff);
   const seaMc = seaY !== null ? toMc(seaY) : null;
+  const hasMultiLayers = storedLayers > 2 && layersF32 && layersS;
+
+  // Deterministic gentle seabed relief (-3..+3 blocks) for deep ocean floors so they aren't dead-flat
+  const seabedRelief = (wx, wz) => {
+    if (seabedDepth < 12) return 0;
+    const gx = Math.floor(wx / 16), gz = Math.floor(wz / 16);
+    return Math.round((hash2(gx, gz, 93) - 0.5) * 6);
+  };
 
   // Filled extent (for ocean flooding)
   let fi0 = W, fi1 = -1, fj0 = D, fj1 = -1;
@@ -445,16 +618,20 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
   // kind: 0 none, 1 ground, 2 sea-plane/water surface, 3 seabed (ground below sea), 4 ocean void
   const kind = new Uint8Array(n);
   const gY = new Int32Array(n);   // ground surface MC y (top of solid)
-  const dY = new Int32Array(n);   // deck MC y (upper floating layer), INT_MIN if none
+  const gM = new Uint8Array(n);   // ground surface MaterialClass (0 if none/v2)
+  const dY = new Int32Array(n);   // deck MC y (upper floating layer), NO_DECK if none
   const dS = new Uint8Array(n);
+  const dM = new Uint8Array(n);
   const slope = new Float32Array(n);
   const NO_DECK = -32768;
   let minGroundMc = Infinity;
+
   for (let j = 0; j < D; j++) {
     for (let i = 0; i < W; i++) {
       const k = j * W + i;
       dY[k] = NO_DECK;
       const s = topS[k];
+      const m0 = topM ? topM[k] : 0;
       const inExtent = i >= fi0 && i <= fi1 && j >= fj0 && j <= fj1;
       if (!s || Number.isNaN(top[k]) || top[k] < clipMin || top[k] > clipMax) {
         if (doFlood && inExtent && (!s || Number.isNaN(top[k]))) kind[k] = 4;
@@ -464,7 +641,6 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
       const hasLow = low && lowS[k] && !Number.isNaN(low[k]) && low[k] >= clipMin && low[k] <= clipMax && y - low[k] >= 2;
       if (seaY !== null && Math.abs(y - seaY) <= 0.05 && s !== SURFACE.STRUCTURE) {
         kind[k] = 2;
-        // sea plane with real ground below (rare) -> seabed from lower layer
         gY[k] = hasLow && low[k] < seaY - 1 ? toMc(low[k]) : seaMc - seabedDepth;
         if (gY[k] < minGroundMc) minGroundMc = gY[k];
         continue;
@@ -472,28 +648,54 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
       if (s === SURFACE.WATER) {
         kind[k] = 2;
         gY[k] = hasLow ? toMc(low[k]) : toMc(y) - seabedDepth;
-        dY[k] = toMc(y); // water surface height stored here
+        dY[k] = toMc(y);
         if (gY[k] < minGroundMc) minGroundMc = gY[k];
         continue;
       }
       if (seaY !== null && y < seaY - 0.05) {
         kind[k] = 3;
         gY[k] = toMc(y);
-        if (hasLow && y - low[k] >= deckGap && low[k] < seaY) { /* keep seabed as top */ }
+        gM[k] = m0;
         if (gY[k] < minGroundMc) minGroundMc = gY[k];
         continue;
       }
       kind[k] = 1;
-      // Low piers / quays standing over the sea plane (lower layer at sea level, top within
-      // dockMaxAboveSea of it) are solid wharves, not floating decks: keep the top as ground.
-      const pierOverSea = seaY !== null && low[k] <= seaY + 0.5 && y <= seaY + dockMaxAboveSea;
-      if (hasLow && y - low[k] >= deckGap && !pierOverSea) {
-        // top is a floating deck/bridge/overhang; ground is the lower layer
-        dY[k] = toMc(y); dS[k] = s;
-        gY[k] = toMc(low[k]);
+
+      if (hasMultiLayers) {
+        // With 3..8 layers, find the lowest valid non-void layer as the solid foundation ground;
+        // every upper layer above it with >= 2 blocks headroom renders as a true interior/deck/roof!
+        let lowestY = y;
+        let lowestMat = m0;
+        for (let l = storedLayers - 1; l >= 1; l--) {
+          const idx = l * n + k;
+          const ls = layersS[idx];
+          if (!ls) continue;
+          const ly = layersF32[idx];
+          if (Number.isNaN(ly) || ly < clipMin || ly > clipMax) continue;
+          if (seaY !== null && Math.abs(ly - seaY) <= 0.05 && ls !== SURFACE.STRUCTURE && y <= seaY + dockMaxAboveSea) {
+            // Pier over sea: keep solid wharf up to top
+            lowestY = y;
+            lowestMat = m0;
+            break;
+          }
+          lowestY = ly;
+          lowestMat = layersM ? layersM[idx] : 0;
+          break;
+        }
+        gY[k] = toMc(lowestY);
+        gM[k] = lowestMat;
       } else {
-        gY[k] = toMc(y);
-        if (hasLow) { dY[k] = NO_DECK; }
+        const pierOverSea = seaY !== null && hasLow && low[k] <= seaY + 0.5 && y <= seaY + dockMaxAboveSea;
+        if (hasLow && y - low[k] >= deckGap && !pierOverSea) {
+          dY[k] = toMc(y);
+          dS[k] = s;
+          dM[k] = m0;
+          gY[k] = toMc(low[k]);
+          gM[k] = layersM ? layersM[n + k] : 0;
+        } else {
+          gY[k] = toMc(y);
+          gM[k] = m0;
+        }
       }
       if (gY[k] < minGroundMc) minGroundMc = gY[k];
     }
@@ -526,11 +728,34 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
     }
   }
 
+  // Index lights.json entries by chunk Z (cz) for single-pass streaming placement
+  const lightsByCz = new Map();
+  if (placeLights && lights.length > 0) {
+    for (const light of lights) {
+      if (!Array.isArray(light?.position) || light.position.length < 3) continue;
+      const [lx, ly, lz] = light.position;
+      if (!Number.isFinite(lx) || !Number.isFinite(ly) || !Number.isFinite(lz)) continue;
+      if (ly < clipMin || ly > clipMax) continue;
+      const wx = Math.round(wOx + lx);
+      const wy = toMc(ly);
+      const wz = Math.round(wOz + lz);
+      if (wy < minY || wy >= maxY) continue;
+      const cz = Math.floor(wz / 16);
+      let arr = lightsByCz.get(cz);
+      if (!arr) { arr = []; lightsByCz.set(cz, arr); }
+      arr.push({ wx, wy, wz, block: lightToBlock(light) });
+    }
+  }
+
   const stats = {};
-  const counters = { solidBlocks: 0, waterColumns: 0, deckColumns: 0 };
+  const counters = { solidBlocks: 0, waterColumns: 0, deckColumns: 0, multiLayerSlabs: 0, lightsPlaced: 0 };
 
   const groundBlocks = (k, i, j, wx, wz) => {
-    // returns { surface, sub, deep } block names for a ground column
+    const mat = gM[k];
+    if (mat && mat !== MATERIAL.TERRAIN_DEFAULT) {
+      const mb = materialToBlocks(mat, pal, isLimsa, wx, wz);
+      if (mb) return { surface: mb.surface, sub: mb.sub, deep: mb.deep, steepWall: isLimsa ? LIMSA_CITY.wall : pal.cliff };
+    }
     const s = topS[k];
     const gy = gY[k];
     const steep = slope[k] >= 2;
@@ -544,10 +769,8 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
       if (steep) { const c = patchPick(LIMSA_CITY.wall, wx, wz, 5); return { surface: c, sub: c, deep: "minecraft:diorite", steepWall: LIMSA_CITY.wall }; }
       if (nearSea) return { surface: "minecraft:sand", sub: "minecraft:sandstone", deep: "minecraft:diorite", steepWall: LIMSA_CITY.wall };
       if (seaMc !== null && gy <= seaMc + dockMaxAboveSea) {
-        // low quays / wharves / fisher docks a few blocks above the sea: timber decking over stone
         return { surface: pick(LIMSA_CITY.plank, Math.floor(wx / 4), Math.floor(wz / 4), 6), sub: "minecraft:calcite", deep: "minecraft:diorite", steepWall: LIMSA_CITY.wall };
       }
-      // gentle city terrain / plazas: pale limestone with grass on open hillocks
       return { surface: "minecraft:grass_block", sub: "minecraft:calcite", deep: "minecraft:diorite", steepWall: LIMSA_CITY.wall };
     }
     if (s === SURFACE.STRUCTURE && dY[k] === NO_DECK && topS[k] === SURFACE.STRUCTURE && kind[k] !== 3) {
@@ -559,12 +782,21 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
     return { surface: pal.top, sub: pal.sub, deep: pal.deep, steepWall: pal.cliff };
   };
 
-  const deckBlock = (k, wx, wz) => {
-    if (isLimsa) {
-      if (dS[k] === SURFACE.STRUCTURE) return hash2(Math.floor(wx / 3), Math.floor(wz / 3), 9) < 0.12 ? pick(LIMSA_CITY.trim, wx, wz, 4) : pick(LIMSA_CITY.deck, wx, wz, 3);
-      return pick(LIMSA_CITY.plank, Math.floor(wx / 4), Math.floor(wz / 4), 6);
+  const layerBlock = (surfaceKind, mat, wx, wz) => {
+    if (mat && mat !== MATERIAL.TERRAIN_DEFAULT) {
+      const mb = materialToBlocks(mat, pal, isLimsa, wx, wz);
+      if (mb) return mb;
     }
-    return dS[k] === SURFACE.STRUCTURE ? pal.struct : pal.top;
+    if (isLimsa) {
+      if (surfaceKind === SURFACE.STRUCTURE) {
+        const b = hash2(Math.floor(wx / 3), Math.floor(wz / 3), 9) < 0.12 ? pick(LIMSA_CITY.trim, wx, wz, 4) : pick(LIMSA_CITY.deck, wx, wz, 3);
+        return { surface: b, sub: "minecraft:calcite", deep: "minecraft:diorite", thin: false };
+      }
+      const p = pick(LIMSA_CITY.plank, Math.floor(wx / 4), Math.floor(wz / 4), 6);
+      return { surface: p, sub: p, deep: "minecraft:diorite", thin: false };
+    }
+    const b = surfaceKind === SURFACE.STRUCTURE ? pal.struct : pal.top;
+    return { surface: b, sub: pal.sub, deep: pal.deep, thin: false };
   };
 
   // World ranges
@@ -590,16 +822,21 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
         const before = counters.solidBlocks;
 
         if (kd === 4 || kd === 2) {
-          const bed = kd === 2 ? gY[k] : seaMc - seabedDepth;
-          const waterTop = kd === 2 && topS[k] === SURFACE.WATER ? dY[k] : seaMc;
+          const baseBed = kd === 2 ? gY[k] : seaMc - seabedDepth;
+          const bed = Math.max(minY + 4, Math.min(seaMc - 2, baseBed + seabedRelief(wx, wz)));
+          const waterTop = (kd === 2 && topS[k] === SURFACE.WATER && dY[k] !== NO_DECK) ? dY[k] : seaMc;
           put(bed, pal.bed);
-          if (solidTerrain) for (let y = Math.max(baseMc, bed - 3); y < bed; y++) put(y, pal.bed === "minecraft:sand" ? "minecraft:sandstone" : pal.deep);
+          if (solidTerrain) {
+            const subBedFloor = Math.max(minY, Math.min(baseMc, bed - 3));
+            for (let y = Math.max(subBedFloor, bed - 4); y < bed; y++) {
+              put(y, pal.bed === "minecraft:sand" ? "minecraft:sandstone" : pal.deep);
+            }
+          }
           for (let y = bed + 1; y <= waterTop; y++) put(y, "minecraft:water");
           counters.waterColumns++;
         } else {
           const gy = gY[k];
           const gb = groundBlocks(k, i, j, wx, wz);
-          // lowest neighbour ground (for cliff skirts) & water adjacency
           let lowestNb = gy;
           let touchesWater = false;
           for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -609,14 +846,12 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
             const kk = jj * W + ii;
             if (isGround(kk)) { if (gY[kk] < lowestNb) lowestNb = gY[kk]; }
             else if (kind[kk] === 2 || kind[kk] === 4) touchesWater = true;
-            else if (doFlood && kind[kk] === 0) { /* outside extent */ }
           }
           if (seaMc !== null && gy <= seaMc + 1 && touchesWater) lowestNb = Math.min(lowestNb, seaMc - seabedDepth);
           put(gy, gb.surface);
           let bottom;
           if (solidTerrain) {
             bottom = Math.max(baseMc, gy - maxSolidDepth);
-            // always reach the lowest neighbour so cliff faces are closed
             bottom = Math.min(bottom, lowestNb - 1);
             bottom = Math.max(minY, Math.min(bottom, gy - 2));
           } else bottom = gy - 2;
@@ -627,33 +862,75 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
             else b = y >= gy - 3 ? gb.sub : gb.deep;
             put(y, b);
           }
-          // seabed columns: water above up to sea level
           if (kd === 3 && seaMc !== null) {
             for (let y = gy + 1; y <= seaMc; y++) put(y, "minecraft:water");
             counters.waterColumns++;
           }
-          // floating deck / bridge / upper layer: thin slab
-          if (dY[k] !== NO_DECK) {
+
+          if (hasMultiLayers) {
+            // Materialize all upper layers (storedLayers-1 down to 0) above the foundation ground,
+            // preserving hollow multi-story interiors, ship decks, sails, roofs, and bridges.
+            let prevY = gy;
+            for (let l = storedLayers - 1; l >= 0; l--) {
+              const idx = l * n + k;
+              const ls = l === 0 ? topS[k] : layersS[idx];
+              if (!ls) continue;
+              const lyRaw = l === 0 ? top[k] : layersF32[idx];
+              if (Number.isNaN(lyRaw) || lyRaw < clipMin || lyRaw > clipMax) continue;
+              const ly = toMc(lyRaw);
+              if (ly <= prevY + 1) continue; // same surface or already solid ground
+              const lMat = l === 0 ? (topM ? topM[k] : 0) : (layersM ? layersM[idx] : 0);
+              const lb = layerBlock(ls, lMat, wx, wz);
+              const gap = ly - prevY;
+              put(ly, lb.surface);
+              if (!lb.thin && !THIN_MATERIALS.has(lMat)) {
+                if (gap >= 5) {
+                  put(ly - 1, lb.sub);
+                  if (gap >= 7) put(ly - 2, lb.deep);
+                }
+              }
+              prevY = ly;
+              counters.multiLayerSlabs++;
+            }
+          } else if (dY[k] !== NO_DECK) {
             const dy = dY[k];
-            const db = deckBlock(k, wx, wz);
-            put(dy, db);
-            put(dy - 1, isLimsa && dS[k] !== SURFACE.STRUCTURE ? db : (isLimsa ? "minecraft:calcite" : pal.sub));
-            put(dy - 2, isLimsa ? "minecraft:diorite" : pal.deep);
+            const lb = layerBlock(dS[k], dM[k], wx, wz);
+            put(dy, lb.surface);
+            if (!lb.thin) {
+              put(dy - 1, lb.sub);
+              put(dy - 2, lb.deep);
+            }
             counters.deckColumns++;
-          } else if (low && lowS[k] && topS[k] && dY[k] === NO_DECK) {
-            // stacked layers closer than deckGap: fill solid between lower and ground if lower is below
-            const ly = toMc(low[k]);
-            if (ly < gy - 2 && gy - ly < deckGap) { /* already solid */ }
           }
         }
         if (counters.solidBlocks > before) columnsFilled++;
-        // heightmap
         const scs = chunkObj.subChunks;
         let topY = null;
         for (const [sy, sc] of scs) {
           for (let y = 15; y >= 0; y--) { if (sc.blocks[(lx << 8) | (lz << 4) | y] !== 0) { const wy = sy * 16 + y; if (topY === null || wy > topY) topY = wy; break; } }
         }
         if (topY !== null) chunkObj.heightmap[(lz << 4) | lx] = Math.max(0, Math.min(sectionCount * 16 - 1, topY - minY + 1));
+      }
+    }
+
+    // Place LGB/SGB lights belonging to this chunk-Z strip into air cells only
+    const stripLights = lightsByCz.get(cz);
+    if (stripLights) {
+      for (const lt of stripLights) {
+        const cx = Math.floor(lt.wx / 16);
+        const chunkObj = strip.get(cx);
+        if (!chunkObj) continue;
+        const lx = lt.wx - cx * 16;
+        const lz = lt.wz & 15;
+        for (const dy of [0, 1, -1]) {
+          const wy = lt.wy + dy;
+          if (wy < minY || wy >= maxY) continue;
+          if (getBlockInChunk(chunkObj, lx, wy, lz, minY, maxY) === 0) {
+            setBlockInChunk(chunkObj, lx, wy, lz, lt.block, minY, maxY, stats);
+            counters.lightsPlaced++;
+            break;
+          }
+        }
       }
     }
 
@@ -683,6 +960,8 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
     skyPlateCellsRemoved: sky.removedCells || 0,
     waterColumns: counters.waterColumns,
     deckColumns: counters.deckColumns,
+    multiLayerSlabs: counters.multiLayerSlabs,
+    lightsPlaced: counters.lightsPlaced,
     blocks: stats,
   };
 }

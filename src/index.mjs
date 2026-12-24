@@ -80,7 +80,7 @@ export {
   encodeData3D,
   BedrockLevelDbWriter,
 } from "./bedrock-leveldb.mjs";
-export { SURFACE, getRegionPalette, voxelizeZoneToBedrock } from "./export-voxelizer.mjs";
+export { SURFACE, MATERIAL, getRegionPalette, materialToBlocks, lightToBlock, voxelizeZoneToBedrock } from "./export-voxelizer.mjs";
 export {
   MCWORLD_BP_VERSION,
   MCWORLD_ENGINE_VERSION,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import {
   crc32c,
   maskCrc,
@@ -13,7 +14,14 @@ import {
   BedrockLevelDbWriter,
   CHUNK_TAG,
 } from "../src/bedrock-leveldb.mjs";
-import { getRegionPalette } from "../src/export-voxelizer.mjs";
+import {
+  SURFACE,
+  MATERIAL,
+  getRegionPalette,
+  materialToBlocks,
+  lightToBlock,
+  voxelizeZoneToBedrock,
+} from "../src/export-voxelizer.mjs";
 import { compileEtheirysMcworld } from "../src/mcworld-compiler.mjs";
 
 describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
@@ -76,6 +84,124 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
       assert.equal(ldat.readInt32LE(4), ldat.length - 8);
       assert.ok(maskCrc(crc32c(Buffer.from("hello"))) > 0);
       assert.equal(getRegionPalette("La Noscea", "etheirys:source").struct, "minecraft:smooth_quartz");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("maps v3 MaterialClass values and LGB/SGB lights to accurate Bedrock blocks", () => {
+    const laNoscea = getRegionPalette("La Noscea", "etheirys:source");
+    const hull = materialToBlocks(MATERIAL.SHIP_HULL, laNoscea, true, 10, 20);
+    assert.ok(hull.surface === "minecraft:dark_oak_planks" || hull.surface === "minecraft:spruce_planks");
+    assert.equal(materialToBlocks(MATERIAL.SAIL_CLOTH, laNoscea, true, 10, 20).surface, "minecraft:white_wool");
+    assert.equal(materialToBlocks(MATERIAL.SAIL_CLOTH, laNoscea, true, 10, 20).thin, true);
+    const limsaRoof = materialToBlocks(MATERIAL.ROOF_TILE, laNoscea, true, 10, 20);
+    assert.ok(limsaRoof.surface === "minecraft:prismarine" || limsaRoof.surface === "minecraft:dark_prismarine");
+    assert.equal(materialToBlocks(MATERIAL.GLASS_WINDOW, laNoscea, true, 10, 20).surface, "minecraft:glass");
+    assert.equal(materialToBlocks(MATERIAL.FOLIAGE, laNoscea, true, 10, 20).surface, "minecraft:oak_leaves");
+    assert.equal(materialToBlocks(MATERIAL.LIGHT_FIXTURE, laNoscea, true, 10, 20).surface, "minecraft:shroomlight");
+    assert.equal(materialToBlocks(MATERIAL.TERRAIN_DEFAULT, laNoscea, true, 10, 20), null);
+
+    assert.equal(lightToBlock({ color: [80, 180, 255], intensity: 1.2, range: 10 }), "minecraft:sea_lantern");
+    assert.equal(lightToBlock({ color: [255, 190, 120], intensity: 1.0, range: 8 }), "minecraft:shroomlight");
+    assert.equal(lightToBlock({ color: [255, 220, 150], intensity: 2.5, range: 20 }), "minecraft:glowstone");
+  });
+
+  it("voxelizes a v3 5-layer zone with ship materials, deep 40-block ocean, and lights.json", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "etheirys-v3-"));
+    try {
+      const zdir = path.join(tmp, "128_s1t1");
+      fs.mkdirSync(zdir, { recursive: true });
+      const W = 16, D = 16, L = 5, n = W * D;
+      const layersF = new Float32Array(L * n).fill(Number.NaN);
+      const layersS = new Uint8Array(L * n);
+      const layersM = new Uint8Array(L * n);
+
+      // Left half: deep ocean (water-class at y=0, >= 200 cells needed for water-class sea detection -> let's use 220 water cells + 36 land/ship cells)
+      for (let j = 0; j < D; j++) {
+        for (let i = 0; i < W; i++) {
+          const k = j * W + i;
+          if (i < 4 && j < 4) {
+            // 4x4 5-story building/ship column: ground (y=4), deck1 (y=8), deck2 (y=12), roof (y=16), sail (y=22)
+            // Layer 0 = highest (sail), Layer 4 = lowest (ground)
+            layersF[0 * n + k] = 22; layersS[0 * n + k] = SURFACE.STRUCTURE; layersM[0 * n + k] = MATERIAL.SAIL_CLOTH;
+            layersF[1 * n + k] = 16; layersS[1 * n + k] = SURFACE.STRUCTURE; layersM[1 * n + k] = MATERIAL.ROOF_TILE;
+            layersF[2 * n + k] = 12; layersS[2 * n + k] = SURFACE.STRUCTURE; layersM[2 * n + k] = MATERIAL.INTERIOR_FLOOR;
+            layersF[3 * n + k] = 8;  layersS[3 * n + k] = SURFACE.STRUCTURE; layersM[3 * n + k] = MATERIAL.SHIP_HULL;
+            layersF[4 * n + k] = 4;  layersS[4 * n + k] = SURFACE.TERRAIN;   layersM[4 * n + k] = MATERIAL.WOOD_TIMBER;
+          } else {
+            // 240 water cells at y=0 -> triggers water-class sea detection
+            layersF[0 * n + k] = 0;
+            layersS[0 * n + k] = SURFACE.WATER;
+            layersM[0 * n + k] = MATERIAL.WATER;
+          }
+        }
+      }
+
+      const writeGz = (name, typedArr) => {
+        const buf = Buffer.from(typedArr.buffer, typedArr.byteOffset, typedArr.byteLength);
+        fs.writeFileSync(path.join(zdir, name), zlib.gzipSync(buf));
+      };
+      writeGz("heightmap.f32.gz", layersF.slice(0, n));
+      writeGz("surface.u8.gz", layersS.slice(0, n));
+      writeGz("material.u8.gz", layersM.slice(0, n));
+      writeGz("layers.f32.gz", layersF);
+      writeGz("layers-surface.u8.gz", layersS);
+      writeGz("layers-material.u8.gz", layersM);
+
+      fs.writeFileSync(path.join(zdir, "heightmap.json"), JSON.stringify({
+        file: "heightmap.f32.gz",
+        surfaceFile: "surface.u8.gz",
+        materialFile: "material.u8.gz",
+        layersFile: "layers.f32.gz",
+        layersSurfaceFile: "layers-surface.u8.gz",
+        layersMaterialFile: "layers-material.u8.gz",
+        originX: 0,
+        originZ: 0,
+        width: W,
+        depth: D,
+        layers: L,
+      }));
+
+      fs.writeFileSync(path.join(zdir, "lights.json"), JSON.stringify({
+        territoryId: 128,
+        count: 2,
+        lights: [
+          { id: 1, type: "Point", position: [2, 10, 2], color: [255, 200, 130], intensity: 1.2, range: 9 },
+          { id: 2, type: "Point", position: [3, 14, 3], color: [90, 180, 255], intensity: 1.5, range: 12 },
+        ],
+      }));
+
+      const ldb = new BedrockLevelDbWriter(path.join(tmp, "db"));
+      const zone = {
+        territoryId: 128,
+        placeName: "Limsa Lominsa Upper Decks",
+        folder: "128_s1t1",
+        region: "La Noscea",
+        dimension: "etheirys:source",
+        worldOriginX: 0,
+        worldOriginZ: 0,
+        bedrockYOffset: 64,
+        bedrockClipMinY: -512,
+        bedrockClipMaxY: 512,
+      };
+      const res = voxelizeZoneToBedrock(zone, tmp, ldb);
+      ldb.close();
+
+      assert.equal(res.sea.seaMc, 64);
+      assert.equal(res.waterColumns, 240);
+      // 240 columns * ~40 blocks deep = ~9600 water blocks (well above v2's 7-block shallow ocean)
+      assert.ok((res.blocks["minecraft:water"] || 0) >= 240 * 35, `Expected deep ocean water, got ${res.blocks["minecraft:water"]}`);
+      // 16 columns * 4 upper layers above ground = 64 multi-layer slabs
+      assert.equal(res.multiLayerSlabs, 64);
+      // Semantic materials came through!
+      assert.equal(res.blocks["minecraft:white_wool"], 16);
+      assert.ok((res.blocks["minecraft:prismarine"] || 0) + (res.blocks["minecraft:dark_prismarine"] || 0) === 16);
+      assert.ok((res.blocks["minecraft:dark_oak_planks"] || 0) + (res.blocks["minecraft:spruce_planks"] || 0) >= 16);
+      // Lights placed in hollow interior air!
+      assert.equal(res.lightsPlaced, 2);
+      assert.equal(res.blocks["minecraft:shroomlight"], 1);
+      assert.equal(res.blocks["minecraft:sea_lantern"], 1);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
