@@ -452,6 +452,27 @@ export function findSkyPlates(r, { minCells = 1500, maxCells = 60000, minGap = 1
     if (floatingFraction < 0.6) continue;
     const ref = seaY !== null ? seaY : 0;
     if (c.h < ref + minAboveSea) continue;
+    // A real roof / terrace inside a building (e.g. the flat Aftcastle roof at y=112 in Limsa v3,
+    // ringed by taller towers) is hemmed in by neighbouring surfaces that rise above it.
+    // A sky disc floats in open air, so reject plates whose boundary mostly touches taller geometry.
+    {
+      let ringB = 0, ringTaller = 0;
+      for (const k of c.cells) {
+        const i = k % W, j = (k - i) / W;
+        let boundary = false, taller = false;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          if (!di && !dj) continue;
+          const ii = i + di, jj = j + dj;
+          if (ii < 0 || jj < 0 || ii >= W || jj >= D) continue;
+          const kk = jj * W + ii;
+          if (inComp[kk]) continue;
+          boundary = true;
+          if (topS[kk] && !Number.isNaN(top[kk]) && top[kk] > c.h + 2) taller = true;
+        }
+        if (boundary) { ringB++; if (taller) ringTaller++; }
+      }
+      if (ringB && ringTaller / ringB >= 0.3) continue;
+    }
     for (const k of c.cells) remove[k] = 1;
     plates.push({ floatingFraction: +floatingFraction.toFixed(2), cells: c.cells.length, height: +c.h.toFixed(2), bbox: { i: [imin, imax], j: [jmin, jmax] }, fill: +fill.toFixed(2), imin, imax, jmin, jmax });
   }
@@ -592,8 +613,15 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
 
   const pal = getRegionPalette(zone.region, zone.dimension);
   const isLimsa = LIMSA_CITY_ZONES.has(zone.territoryId);
-  const clipMin = zone.bedrockClipMinY, clipMax = zone.bedrockClipMaxY;
   const yOff = zone.bedrockYOffset;
+  // atlas_layout clip windows were derived from the v2 (collision-only) export height range.
+  // With bedrockClipMode "none" that window is just the v2 raw min/max, so applying it to v3
+  // exports (visual .mdl meshes: the Aftcastle tower reaches ~252 yalms) dropped every column
+  // whose top surface rose above the old maximum. Only clip when the atlas asked for clipping;
+  // otherwise limit to what fits inside the dimension height.
+  const atlasClips = zone.bedrockClipMode && zone.bedrockClipMode !== "none";
+  const clipMin = atlasClips ? zone.bedrockClipMinY : minY - yOff;
+  const clipMax = atlasClips ? zone.bedrockClipMaxY : (maxY - 1) - yOff;
   const wOx = zone.worldOriginX, wOz = zone.worldOriginZ;
   const toMc = (y) => Math.round(y + yOff);
   const seaMc = seaY !== null ? toMc(seaY) : null;

@@ -21,6 +21,8 @@ import {
   materialToBlocks,
   lightToBlock,
   voxelizeZoneToBedrock,
+  findSkyPlates,
+  loadZoneRasters,
 } from "../src/export-voxelizer.mjs";
 import { compileEtheirysMcworld } from "../src/mcworld-compiler.mjs";
 
@@ -202,6 +204,88 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
       assert.equal(res.lightsPlaced, 2);
       assert.equal(res.blocks["minecraft:shroomlight"], 1);
       assert.equal(res.blocks["minecraft:sea_lantern"], 1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps v3 geometry above the v2-derived clip window when atlas clip mode is none", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "etheirys-clip-"));
+    try {
+      const zdir = path.join(tmp, "128_s1t1");
+      fs.mkdirSync(zdir, { recursive: true });
+      const W = 16, D = 16, L = 2, n = W * D;
+      const layersF = new Float32Array(L * n).fill(Number.NaN);
+      const layersS = new Uint8Array(L * n);
+      for (let k = 0; k < n; k++) { layersF[k] = 10; layersS[k] = SURFACE.TERRAIN; }
+      for (let j = 6; j < 10; j++) for (let i = 6; i < 10; i++) {
+        const k = j * W + i;
+        layersF[k] = 150; layersS[k] = SURFACE.STRUCTURE;
+        layersF[n + k] = 40; layersS[n + k] = SURFACE.STRUCTURE;
+      }
+      const writeGz = (name, a) => fs.writeFileSync(path.join(zdir, name), zlib.gzipSync(Buffer.from(a.buffer, a.byteOffset, a.byteLength)));
+      writeGz("heightmap.f32.gz", layersF.slice(0, n));
+      writeGz("surface.u8.gz", layersS.slice(0, n));
+      writeGz("layers.f32.gz", layersF);
+      writeGz("layers-surface.u8.gz", layersS);
+      fs.writeFileSync(path.join(zdir, "heightmap.json"), JSON.stringify({
+        file: "heightmap.f32.gz", surfaceFile: "surface.u8.gz", layersFile: "layers.f32.gz",
+        layersSurfaceFile: "layers-surface.u8.gz", originX: 0, originZ: 0, width: W, depth: D, layers: L,
+      }));
+      const base = {
+        territoryId: 128, placeName: "Limsa Lominsa Upper Decks", folder: "128_s1t1", region: "La Noscea",
+        dimension: "etheirys:source", worldOriginX: 0, worldOriginZ: 0, bedrockYOffset: 64,
+        bedrockClipMinY: -5.89, bedrockClipMaxY: 98.13,
+      };
+      const run = (mode) => {
+        const ldb = new BedrockLevelDbWriter(path.join(tmp, "db_" + mode));
+        const res = voxelizeZoneToBedrock({ ...base, bedrockClipMode: mode }, tmp, ldb);
+        ldb.close();
+        return res;
+      };
+      assert.equal(run("none").columnsFilled, n, "clip mode none must not drop tower columns");
+      assert.equal(run("walkable-window").columnsFilled, n - 16, "explicit clip modes still clip above clipMax");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("does not mistake a flat roof ringed by taller towers for a sky disc", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "etheirys-roof-"));
+    try {
+      const mk = (name, ringTowers) => {
+        const zdir = path.join(tmp, name);
+        fs.mkdirSync(zdir, { recursive: true });
+        const W = 96, D = 96, L = 2, n = W * D;
+        const lf = new Float32Array(L * n).fill(Number.NaN);
+        const ls = new Uint8Array(L * n);
+        for (let k = 0; k < n; k++) { lf[k] = 20; ls[k] = SURFACE.TERRAIN; }
+        for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
+          const k = j * W + i;
+          if ((i - 48) ** 2 + (j - 48) ** 2 <= 28 ** 2) {
+            lf[k] = 112; ls[k] = SURFACE.STRUCTURE;
+            lf[n + k] = 80; ls[n + k] = SURFACE.STRUCTURE;
+          }
+        }
+        if (ringTowers) {
+          for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
+            const r = Math.hypot(i - 48, j - 48);
+            if (r > 28 && r <= 33) { const k = j * W + i; lf[k] = 150; ls[k] = SURFACE.STRUCTURE; }
+          }
+        }
+        const writeGz = (nm, a) => fs.writeFileSync(path.join(zdir, nm), zlib.gzipSync(Buffer.from(a.buffer, a.byteOffset, a.byteLength)));
+        writeGz("heightmap.f32.gz", lf.slice(0, n));
+        writeGz("surface.u8.gz", ls.slice(0, n));
+        writeGz("layers.f32.gz", lf);
+        writeGz("layers-surface.u8.gz", ls);
+        fs.writeFileSync(path.join(zdir, "heightmap.json"), JSON.stringify({
+          file: "heightmap.f32.gz", surfaceFile: "surface.u8.gz", layersFile: "layers.f32.gz",
+          layersSurfaceFile: "layers-surface.u8.gz", originX: 0, originZ: 0, width: W, depth: D, layers: L,
+        }));
+        return loadZoneRasters(zdir);
+      };
+      assert.equal(findSkyPlates(mk("sky", false), { seaY: 0 }).plates.length, 1, "isolated floating disc is still removed as a sky plate");
+      assert.equal(findSkyPlates(mk("roof", true), { seaY: 0 }).plates.length, 0, "flat roof enclosed by taller towers must be kept");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
