@@ -68,3 +68,25 @@ export {
   selectSettlements,
 } from "./survival-builder.mjs";
 export { createVillagerNbt, buildEntityChunkNbt, writeEntityRegions, readEntityRegionFile, deterministicUuidInts } from "./entities.mjs";
+export {
+  CHUNK_TAG,
+  LE_TAG,
+  leNbt,
+  encodeLeNbt,
+  encodeBedrockLevelDat,
+  encodeChunkKey,
+  encodeBlockStateNbt,
+  encodeSubChunkV9,
+  encodeData3D,
+  BedrockLevelDbWriter,
+} from "./bedrock-leveldb.mjs";
+export { SURFACE, getRegionPalette, voxelizeZoneToBedrock } from "./export-voxelizer.mjs";
+export {
+  MCWORLD_BP_VERSION,
+  MCWORLD_ENGINE_VERSION,
+  MCWORLD_SCRIPT_SERVER_VERSION,
+  DEFAULT_DIMENSION_ID_MAP,
+  buildEmbeddedBehaviorPack,
+  buildEmbeddedResourcePack,
+  compileEtheirysMcworld,
+} from "./mcworld-compiler.mjs";
