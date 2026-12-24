@@ -510,9 +510,13 @@ Walk the world of Etheirys from Final Fantasy XIV in **pure Minecraft Survival**
 2. Move the \`Etheirys-Survival-v${SURVIVAL_VERSION}\` folder into \`.minecraft/saves/\`.
 3. Launch Minecraft Java 1.21.4, open **Singleplayer**, and play **Etheirys Survival**. Do not open it to LAN with cheats or switch it to Creative if you want to keep advancements.
 
-## Bedrock Edition
+## Install (Bedrock Edition 1.26.70+)
 
-Convert this Java world to a Bedrock \`.mcworld\` with **Chunker** (https://chunker.app). Chunker keeps the Survival terrain and villagers and adds no Behavior Packs, so Bedrock achievements stay enabled (keep cheats off). The separate \`etheirys-bedrock-v${SURVIVAL_VERSION}.mcaddon\` is the Explorer/Dimensions edition, which uses Behavior Packs and therefore is not achievement-safe.
+1. Download \`etheirys-survival-bedrock-v${SURVIVAL_VERSION}.mcworld\`.
+2. Double-click or tap the file to import **Etheirys Survival v${SURVIVAL_VERSION}** straight into Minecraft Bedrock (no converter needed).
+3. Play in Survival with cheats off to keep Bedrock achievements enabled. All 42 settlements, 278 villagers, and colored beds are already included with no Behavior Packs or experiments.
+
+*(Looking for the separate Explorer/Dimensions edition with custom dimensions and teleport hubs? Use \`etheirys-bedrock-v${SURVIVAL_VERSION}.mcaddon\` instead—note that it uses Behavior Packs and Beta APIs, so it is not achievement-safe.)*
 
 ## Settlements
 
