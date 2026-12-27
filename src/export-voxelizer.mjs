@@ -63,6 +63,15 @@ const THIN_MATERIALS = new Set([
   MATERIAL.ROOF_TILE,
 ]);
 
+// Materials eligible for deep salt-pillar / cliff-gap limestone fill down to the seabed/base.
+const CLIFF_FILL_MATERIALS = new Set([
+  MATERIAL.EMPTY,
+  MATERIAL.TERRAIN_DEFAULT,
+  MATERIAL.CLIFF_ROCK,
+  MATERIAL.STONE_WALL,
+  MATERIAL.MARBLE_QUARTZ,
+]);
+
 // Region-themed Bedrock block palettes. cliff = exposed steep faces / skirts, shore = near sea level.
 const REGION_PALETTES = {
   "La Noscea":          { top: "minecraft:grass_block", sub: "minecraft:calcite", deep: "minecraft:diorite", cliff: ["minecraft:calcite", "minecraft:diorite", "minecraft:calcite", "minecraft:polished_diorite"], shore: "minecraft:sand", shoreSub: "minecraft:sandstone", struct: "minecraft:smooth_quartz", bed: "minecraft:sand", biome: 1 },
@@ -187,9 +196,9 @@ export function materialToBlocks(mat, pal, isLimsa, wx, wz) {
     }
     case MATERIAL.INTERIOR_FLOOR: {
       const c = isLimsa
-        ? pick(["minecraft:oak_planks", "minecraft:smooth_quartz"], Math.floor(wx / 4), Math.floor(wz / 4), 19)
-        : pick(["minecraft:oak_planks", "minecraft:polished_andesite"], Math.floor(wx / 4), Math.floor(wz / 4), 19);
-      return { surface: c, sub: pal.sub, deep: pal.deep, thin: false };
+        ? pick(["minecraft:oak_planks", "minecraft:spruce_planks"], Math.floor(wx / 4), Math.floor(wz / 4), 19)
+        : pick(["minecraft:oak_planks", "minecraft:spruce_planks", "minecraft:polished_andesite"], Math.floor(wx / 4), Math.floor(wz / 4), 19);
+      return { surface: c, sub: "minecraft:spruce_planks", deep: pal.deep, thin: false };
     }
     case MATERIAL.ROAD_COBBLE: {
       const c = isLimsa
@@ -248,6 +257,38 @@ function setBlockInChunk(chunkObj, lx, wy, lz, blockName, minY, maxY, stats) {
 }
 
 function readGz(p) { return zlib.gunzipSync(fs.readFileSync(p)); }
+
+/**
+ * Parse an uncompressed EWAL v1 wall-span binary buffer (from walls.bin.gz).
+ * Layout: 20-byte LE header ("EWAL", u16 version=1, u16 reserved, u32 width, u32 depth, u32 count),
+ * followed by count * 10-byte LE records (u16 i, u16 j, i16 yMin, i16 yMax, u8 material, u8 pad).
+ */
+export function parseWallSpansBuffer(buf) {
+  if (!buf || buf.byteLength < 20) return null;
+  if (buf[0] !== 0x45 || buf[1] !== 0x57 || buf[2] !== 0x41 || buf[3] !== 0x4c) return null; // "EWAL"
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const version = dv.getUint16(4, true);
+  if (version !== 1) return null;
+  const width = dv.getUint32(8, true);
+  const depth = dv.getUint32(12, true);
+  const count = dv.getUint32(16, true);
+  const expected = 20 + count * 10;
+  if (buf.byteLength < expected || count === 0) return null;
+  const i = new Uint16Array(count);
+  const j = new Uint16Array(count);
+  const yMin = new Int16Array(count);
+  const yMax = new Int16Array(count);
+  const mat = new Uint8Array(count);
+  let off = 20;
+  for (let k = 0; k < count; k++, off += 10) {
+    i[k] = dv.getUint16(off, true);
+    j[k] = dv.getUint16(off + 2, true);
+    yMin[k] = dv.getInt16(off + 4, true);
+    yMax[k] = dv.getInt16(off + 6, true);
+    mat[k] = dv.getUint8(off + 8);
+  }
+  return { width, depth, count, i, j, yMin, yMax, mat };
+}
 function toF32(b) { return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4); }
 
 /** Load a zone's export rasters (v2 or v3) and optional lights.json into memory (one zone at a time). */
@@ -278,6 +319,15 @@ export function loadZoneRasters(zdir) {
     }
   }
 
+  let walls = null;
+  const wallsFile = hm.wallsFile || "walls.bin.gz";
+  const wallsPath = path.join(zdir, wallsFile);
+  if (fs.existsSync(wallsPath)) {
+    try {
+      walls = parseWallSpansBuffer(readGz(wallsPath));
+    } catch { /* ignore malformed optional walls.bin.gz */ }
+  }
+
   let lights = [];
   const lightsPath = path.join(zdir, "lights.json");
   if (fs.existsSync(lightsPath)) {
@@ -301,6 +351,7 @@ export function loadZoneRasters(zdir) {
     layersS,
     layersM,
     storedLayers: stored,
+    walls,
     lights,
   };
 }
@@ -603,7 +654,7 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
 } = {}) {
   const zdir = path.join(exportDir, zone.folder);
   const r = loadZoneRasters(zdir);
-  const { width: W, depth: D, n, top, topS, topM, low, lowS, layersF32, layersS, layersM, storedLayers, lights } = r;
+  const { width: W, depth: D, n, top, topS, topM, low, lowS, layersF32, layersS, layersM, storedLayers, walls = null, lights = [] } = r;
   const originX = r.hm.originX, originZ = r.hm.originZ;
 
   const coastal = COASTAL_REGIONS.has(zone.region) || LIMSA_CITY_ZONES.has(zone.territoryId) || zone.territoryId === 136;
@@ -776,7 +827,70 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
   }
 
   const stats = {};
-  const counters = { solidBlocks: 0, waterColumns: 0, deckColumns: 0, multiLayerSlabs: 0, lightsPlaced: 0 };
+  // Index optional walls.bin.gz spans by chunk Z (cz) for single-pass streaming placement
+  const wallsByCz = new Map();
+  if (walls && walls.count > 0) {
+    for (let idx = 0; idx < walls.count; idx++) {
+      const wz = wOz + originZ + walls.j[idx];
+      const cz = Math.floor(wz / 16);
+      let arr = wallsByCz.get(cz);
+      if (!arr) { arr = []; wallsByCz.set(cz, arr); }
+      arr.push(idx);
+    }
+  }
+
+  // Detect narrow elevated structure spans (bridges, docks, arches) so cliff seabed fill never seals them shut.
+  const isNarrowBridgeOrArch = (ci, cj, gy) => {
+    const MAX_R = 10;
+    const MAX_WIDTH = 12;
+    const dirs = [[1, 0], [0, 1]];
+    for (let d = 0; d < 2; d++) {
+      const dx = dirs[d][0], dz = dirs[d][1];
+      let dPos = 0, hitPos = false;
+      for (let step = 1; step <= MAX_R; step++) {
+        const ni = ci + dx * step, nj = cj + dz * step;
+        if (ni < 0 || nj < 0 || ni >= W || nj >= D) { hitPos = true; dPos = step; break; }
+        const nk = nj * W + ni;
+        const nkd = kind[nk];
+        if (nkd === 0 || nkd === 2 || nkd === 4 || (isGround(nk) && gY[nk] < gy - 6)) {
+          hitPos = true; dPos = step; break;
+        }
+      }
+      if (!hitPos) continue;
+      let dNeg = 0, hitNeg = false;
+      for (let step = 1; step <= MAX_R; step++) {
+        const ni = ci - dx * step, nj = cj - dz * step;
+        if (ni < 0 || nj < 0 || ni >= W || nj >= D) { hitNeg = true; dNeg = step; break; }
+        const nk = nj * W + ni;
+        const nkd = kind[nk];
+        if (nkd === 0 || nkd === 2 || nkd === 4 || (isGround(nk) && gY[nk] < gy - 6)) {
+          hitNeg = true; dNeg = step; break;
+        }
+      }
+      if (hitNeg && (dPos + dNeg - 1) <= MAX_WIDTH) return true;
+    }
+    return false;
+  };
+
+  // True when a foliage column sits on top of a tall sea stack surrounded by cliff/stone/marble at similar height
+  const isFoliageOnCliff = (ci, cj, gy) => {
+    const seaRef = seaMc !== null ? seaMc : baseMc;
+    if (seaRef === null || gy <= seaRef + maxSolidDepth - 8) return false;
+    for (let dj = -3; dj <= 3; dj++) {
+      const nj = cj + dj;
+      if (nj < 0 || nj >= D) continue;
+      for (let di = -3; di <= 3; di++) {
+        if (!di && !dj) continue;
+        const ni = ci + di;
+        if (ni < 0 || ni >= W) continue;
+        const nk = nj * W + ni;
+        if (kind[nk] === 1 && CLIFF_FILL_MATERIALS.has(gM[nk]) && gY[nk] >= gy - 12) return true;
+      }
+    }
+    return false;
+  };
+
+  const counters = { solidBlocks: 0, waterColumns: 0, deckColumns: 0, multiLayerSlabs: 0, lightsPlaced: 0, wallSpansPlaced: 0, wallBlocksPlaced: 0, cliffFillColumns: 0 };
 
   const groundBlocks = (k, i, j, wx, wz) => {
     const mat = gM[k];
@@ -877,16 +991,31 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
           }
           if (seaMc !== null && gy <= seaMc + 1 && touchesWater) lowestNb = Math.min(lowestNb, seaMc - seabedDepth);
           put(gy, gb.surface);
+          const seaRef = seaMc !== null ? seaMc : baseMc;
+          const cliffTargetFloor = seaMc !== null ? Math.min(baseMc ?? (seaMc - seabedDepth), seaMc - seabedDepth) : baseMc;
+          const lowestMat = gM[k];
+          const cliffEligible = CLIFF_FILL_MATERIALS.has(lowestMat) || (lowestMat === MATERIAL.FOLIAGE && isFoliageOnCliff(i, j, gy));
+          const narrowSpan = solidTerrain && kd === 1 && topS[k] === SURFACE.STRUCTURE && seaRef !== null && gy > seaRef + 3 && isNarrowBridgeOrArch(i, j, gy);
           let bottom;
-          if (solidTerrain) {
+          let deepCliffFill = false;
+          if (narrowSpan) {
+            // Preserve open headroom under narrow bridges, docks, and arches
+            bottom = Math.max(minY, gy - 2);
+          } else if (solidTerrain) {
             bottom = Math.max(baseMc, gy - maxSolidDepth);
             bottom = Math.min(bottom, lowestNb - 1);
+            if (cliffEligible && cliffTargetFloor !== null && seaRef !== null && gy > seaRef + 2 && bottom > cliffTargetFloor) {
+              bottom = cliffTargetFloor;
+              deepCliffFill = true;
+              counters.cliffFillColumns++;
+            }
             bottom = Math.max(minY, Math.min(bottom, gy - 2));
           } else bottom = gy - 2;
           const cliffFace = slope[k] >= 2;
           for (let y = gy - 1; y >= bottom; y--) {
             let b;
-            if (cliffFace || lowestNb < gy - 1) b = y >= gy - 3 ? gb.sub : (isLimsa ? (hash2(wx + y, wz - y, 8) < 0.7 ? "minecraft:diorite" : "minecraft:calcite") : gb.deep);
+            if (deepCliffFill && y < gy - 3) b = hash2(wx + y, wz - y, 8) < 0.7 ? "minecraft:diorite" : "minecraft:calcite";
+            else if (cliffFace || lowestNb < gy - 1) b = y >= gy - 3 ? gb.sub : (isLimsa ? (hash2(wx + y, wz - y, 8) < 0.7 ? "minecraft:diorite" : "minecraft:calcite") : gb.deep);
             else b = y >= gy - 3 ? gb.sub : gb.deep;
             put(y, b);
           }
@@ -941,6 +1070,39 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
       }
     }
 
+    // Place vertical wall spans from walls.bin.gz (before lights so lights still place in air,
+    // and only along wall perimeter cells so interior air cavities remain open)
+    const stripWalls = wallsByCz.get(cz);
+    if (stripWalls) {
+      for (let sIdx = 0; sIdx < stripWalls.length; sIdx++) {
+        const idx = stripWalls[sIdx];
+        const yMinRaw = walls.yMin[idx];
+        const yMaxRaw = walls.yMax[idx];
+        if (yMaxRaw < clipMin || yMinRaw > clipMax) continue;
+        const y0 = Math.max(minY, toMc(Math.max(clipMin, yMinRaw)));
+        const y1 = Math.min(maxY - 1, toMc(Math.min(clipMax, yMaxRaw)));
+        if (y1 < y0) continue;
+        const wx = wOx + originX + walls.i[idx];
+        const wz = wOz + originZ + walls.j[idx];
+        const cx = Math.floor(wx / 16);
+        const lx = wx - cx * 16;
+        const lz = wz & 15;
+        let chunkObj = strip.get(cx);
+        if (!chunkObj) { chunkObj = { subChunks: new Map(), heightmap: new Uint16Array(256) }; strip.set(cx, chunkObj); }
+        const mat = walls.mat[idx];
+        const mb = materialToBlocks(mat, pal, isLimsa, wx, wz);
+        const block = mb ? mb.surface : (isLimsa ? patchPick(LIMSA_CITY.wall, wx, wz, 11) : pal.struct);
+        for (let y = y0; y <= y1; y++) {
+          setBlockInChunk(chunkObj, lx, y, lz, block, minY, maxY, stats);
+          counters.wallBlocksPlaced++;
+        }
+        const hmIdx = (lz << 4) | lx;
+        const hmVal = Math.max(0, Math.min(sectionCount * 16 - 1, y1 - minY + 1));
+        if (hmVal > chunkObj.heightmap[hmIdx]) chunkObj.heightmap[hmIdx] = hmVal;
+        counters.wallSpansPlaced++;
+      }
+    }
+
     // Place LGB/SGB lights belonging to this chunk-Z strip into air cells only
     const stripLights = lightsByCz.get(cz);
     if (stripLights) {
@@ -990,6 +1152,9 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
     deckColumns: counters.deckColumns,
     multiLayerSlabs: counters.multiLayerSlabs,
     lightsPlaced: counters.lightsPlaced,
+    wallSpansPlaced: counters.wallSpansPlaced,
+    wallBlocksPlaced: counters.wallBlocksPlaced,
+    cliffFillColumns: counters.cliffFillColumns,
     blocks: stats,
   };
 }

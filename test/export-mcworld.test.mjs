@@ -318,4 +318,224 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  // Helper: capture subchunk v9 buffers from a mock dbWriter and look up block names at (wx, wy, wz)
+  function createBlockCapturer() {
+    const subChunks = new Map(); // "cx,cz,sy" -> Buffer
+    const dbWriter = {
+      put(key, val) {
+        if (key.length === 10 && key[8] === CHUNK_TAG.SubChunkPrefix) {
+          const cx = key.readInt32LE(0), cz = key.readInt32LE(4), sy = key.readInt8(9);
+          subChunks.set(`${cx},${cz},${sy}`, Buffer.from(val));
+        } else if (key.length === 14 && key[12] === CHUNK_TAG.SubChunkPrefix) {
+          const cx = key.readInt32LE(0), cz = key.readInt32LE(4), sy = key.readInt8(13);
+          subChunks.set(`${cx},${cz},${sy}`, Buffer.from(val));
+        }
+      },
+    };
+    function getBlock(wx, wy, wz) {
+      const cx = Math.floor(wx / 16), cz = Math.floor(wz / 16), sy = Math.floor(wy / 16);
+      const buf = subChunks.get(`${cx},${cz},${sy}`);
+      if (!buf) return "minecraft:air";
+      const bits = buf[3] >> 1;
+      const lx = ((wx % 16) + 16) % 16, lz = ((wz % 16) + 16) % 16, ly = ((wy % 16) + 16) % 16;
+      const idx = (lx << 8) | (lz << 4) | ly;
+      let pIdx = 0;
+      let off = 4;
+      if (bits > 0) {
+        const bpw = Math.floor(32 / bits);
+        const wordCount = Math.ceil(4096 / bpw);
+        const w = Math.floor(idx / bpw);
+        const shift = (idx % bpw) * bits;
+        pIdx = (buf.readUInt32LE(off + w * 4) >>> shift) & ((1 << bits) - 1);
+        off += wordCount * 4;
+        const palLen = buf.readInt32LE(off);
+        off += 4;
+        if (pIdx >= palLen) return "minecraft:air";
+      }
+      // Parse pIdx-th LE NBT compound to read its "name" string
+      for (let p = 0; p <= pIdx; p++) {
+        // compound tag (10) + empty name (u16=0)
+        off += 3;
+        let name = "minecraft:air";
+        while (off < buf.length && buf[off] !== 0) {
+          const tag = buf[off++];
+          const kLen = buf.readUInt16LE(off); off += 2;
+          const k = buf.toString("utf8", off, off + kLen); off += kLen;
+          if (tag === 8) {
+            const vLen = buf.readUInt16LE(off); off += 2;
+            const v = buf.toString("utf8", off, off + vLen); off += vLen;
+            if (k === "name") name = v;
+          } else if (tag === 3) {
+            off += 4;
+          } else if (tag === 10) {
+            // empty states compound -> skip until End (0)
+            while (buf[off] !== 0) off++;
+            off++;
+          } else {
+            throw new Error("Unexpected NBT tag in test decoder: " + tag);
+          }
+        }
+        off++; // End of compound
+        if (p === pIdx) return name;
+      }
+      return "minecraft:air";
+    }
+    return { dbWriter, getBlock };
+  }
+
+  it("loads walls.bin.gz and builds solid vertical room walls while keeping interior air open", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "etheirys-walls-"));
+    try {
+      const zdir = path.join(tmp, "128_s1t1");
+      fs.mkdirSync(zdir, { recursive: true });
+      const W = 16, D = 16, L = 3, n = W * D;
+      const layersF = new Float32Array(L * n).fill(Number.NaN);
+      const layersS = new Uint8Array(L * n);
+      const layersM = new Uint8Array(L * n);
+      // 12x12 room from i=2..13, j=2..13 with floor at y=0 (INTERIOR_FLOOR) and ceiling at y=8 (ROOF_TILE)
+      for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
+        const k = j * W + i;
+        if (i >= 2 && i <= 13 && j >= 2 && j <= 13) {
+          layersF[k] = 8; layersS[k] = SURFACE.STRUCTURE; layersM[k] = MATERIAL.ROOF_TILE;
+          layersF[n + k] = 0; layersS[n + k] = SURFACE.STRUCTURE; layersM[n + k] = MATERIAL.INTERIOR_FLOOR;
+        } else {
+          layersF[k] = 0; layersS[k] = SURFACE.TERRAIN; layersM[k] = MATERIAL.TERRAIN_DEFAULT;
+        }
+      }
+      const writeGz = (name, a) => fs.writeFileSync(path.join(zdir, name), zlib.gzipSync(Buffer.from(a.buffer, a.byteOffset, a.byteLength)));
+      writeGz("heightmap.f32.gz", layersF.slice(0, n));
+      writeGz("surface.u8.gz", layersS.slice(0, n));
+      writeGz("material.u8.gz", layersM.slice(0, n));
+      writeGz("layers.f32.gz", layersF);
+      writeGz("layers-surface.u8.gz", layersS);
+      writeGz("layers-material.u8.gz", layersM);
+
+      // Build walls.bin.gz (EWAL v1) along the 4 perimeter walls of the room (yMin=0, yMax=8)
+      const spans = [];
+      for (let i = 2; i <= 13; i++) {
+        spans.push([i, 2, 0, 8, MATERIAL.STONE_WALL]);
+        spans.push([i, 13, 0, 8, MATERIAL.STONE_WALL]);
+      }
+      for (let j = 3; j <= 12; j++) {
+        spans.push([2, j, 0, 8, MATERIAL.STONE_WALL]);
+        spans.push([13, j, 0, 8, MATERIAL.STONE_WALL]);
+      }
+      const wallBuf = Buffer.alloc(20 + spans.length * 10);
+      wallBuf.write("EWAL", 0, "ascii");
+      wallBuf.writeUInt16LE(1, 4);
+      wallBuf.writeUInt32LE(W, 8);
+      wallBuf.writeUInt32LE(D, 12);
+      wallBuf.writeUInt32LE(spans.length, 16);
+      spans.forEach(([i, j, yMin, yMax, mat], idx) => {
+        const off = 20 + idx * 10;
+        wallBuf.writeUInt16LE(i, off);
+        wallBuf.writeUInt16LE(j, off + 2);
+        wallBuf.writeInt16LE(yMin, off + 4);
+        wallBuf.writeInt16LE(yMax, off + 6);
+        wallBuf.writeUInt8(mat, off + 8);
+      });
+      fs.writeFileSync(path.join(zdir, "walls.bin.gz"), zlib.gzipSync(wallBuf));
+
+      fs.writeFileSync(path.join(zdir, "heightmap.json"), JSON.stringify({
+        file: "heightmap.f32.gz", surfaceFile: "surface.u8.gz", materialFile: "material.u8.gz",
+        layersFile: "layers.f32.gz", layersSurfaceFile: "layers-surface.u8.gz", layersMaterialFile: "layers-material.u8.gz",
+        wallsFile: "walls.bin.gz", wallSpanCount: spans.length,
+        originX: 0, originZ: 0, width: W, depth: D, layers: L,
+      }));
+      fs.writeFileSync(path.join(zdir, "lights.json"), JSON.stringify({
+        territoryId: 128, count: 1,
+        lights: [{ id: 1, type: "Point", position: [7, 4, 7], color: [255, 200, 120], intensity: 1.2, range: 9 }],
+      }));
+
+      const cap = createBlockCapturer();
+      const zone = {
+        territoryId: 128, placeName: "Limsa Lominsa Upper Decks", folder: "128_s1t1", region: "La Noscea",
+        dimension: "etheirys:source", worldOriginX: 0, worldOriginZ: 0, bedrockYOffset: 64,
+        bedrockClipMinY: -512, bedrockClipMaxY: 512,
+      };
+      const res = voxelizeZoneToBedrock(zone, tmp, cap.dbWriter);
+
+      assert.equal(res.wallSpansPlaced, spans.length);
+      assert.equal(res.wallBlocksPlaced, spans.length * 9);
+      // Perimeter wall is solid from y=64..72
+      for (let y = 64; y <= 72; y++) {
+        assert.notEqual(cap.getBlock(2, y, 7), "minecraft:air", `Expected solid wall at (2,${y},7)`);
+        assert.notEqual(cap.getBlock(7, y, 2), "minecraft:air", `Expected solid wall at (7,${y},2)`);
+      }
+      // Interior floor at y=64 is planks, ceiling at y=72 is prismarine, interior air at y=65..71 is open
+      assert.ok(cap.getBlock(7, 64, 7) === "minecraft:oak_planks" || cap.getBlock(7, 64, 7) === "minecraft:spruce_planks");
+      assert.equal(cap.getBlock(5, 68, 5), "minecraft:air", "Interior room cavity must stay open air");
+      assert.equal(cap.getBlock(7, 68, 7), "minecraft:shroomlight", "Interior light must still place in air");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("fills tall hollow sea stacks down to seabed with diorite/calcite while keeping narrow bridges open", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "etheirys-cliff-"));
+    try {
+      const zdir = path.join(tmp, "129_s1t2");
+      fs.mkdirSync(zdir, { recursive: true });
+      const W = 64, D = 64, L = 2, n = W * D;
+      const layersF = new Float32Array(L * n).fill(Number.NaN);
+      const layersS = new Uint8Array(L * n);
+      const layersM = new Uint8Array(L * n);
+
+      // Ocean across entire 64x64 grid at y=0
+      for (let k = 0; k < n; k++) {
+        layersF[k] = 0; layersS[k] = SURFACE.WATER; layersM[k] = MATERIAL.WATER;
+      }
+      // Tall 22x22 sea stack (i=6..27, j=6..27) at y=80 (above maxSolidDepth=64!)
+      for (let j = 6; j <= 27; j++) for (let i = 6; i <= 27; i++) {
+        const k = j * W + i;
+        layersF[k] = 80; layersS[k] = SURFACE.STRUCTURE; layersM[k] = MATERIAL.MARBLE_QUARTZ;
+      }
+      // Narrow 6-block-wide bridge (i=40..45, j=10..50) at y=20 over water with NO lower layer stored
+      for (let j = 10; j <= 50; j++) for (let i = 40; i <= 45; i++) {
+        const k = j * W + i;
+        layersF[k] = 20; layersS[k] = SURFACE.STRUCTURE; layersM[k] = MATERIAL.STONE_WALL;
+      }
+
+      const writeGz = (name, a) => fs.writeFileSync(path.join(zdir, name), zlib.gzipSync(Buffer.from(a.buffer, a.byteOffset, a.byteLength)));
+      writeGz("heightmap.f32.gz", layersF.slice(0, n));
+      writeGz("surface.u8.gz", layersS.slice(0, n));
+      writeGz("material.u8.gz", layersM.slice(0, n));
+      writeGz("layers.f32.gz", layersF);
+      writeGz("layers-surface.u8.gz", layersS);
+      writeGz("layers-material.u8.gz", layersM);
+      fs.writeFileSync(path.join(zdir, "heightmap.json"), JSON.stringify({
+        file: "heightmap.f32.gz", surfaceFile: "surface.u8.gz", materialFile: "material.u8.gz",
+        layersFile: "layers.f32.gz", layersSurfaceFile: "layers-surface.u8.gz", layersMaterialFile: "layers-material.u8.gz",
+        originX: 0, originZ: 0, width: W, depth: D, layers: L,
+      }));
+
+      const cap = createBlockCapturer();
+      const zone = {
+        territoryId: 129, placeName: "Limsa Lominsa Lower Decks", folder: "129_s1t2", region: "La Noscea",
+        dimension: "etheirys:source", worldOriginX: 0, worldOriginZ: 0, bedrockYOffset: 64,
+        bedrockClipMinY: -512, bedrockClipMaxY: 512,
+      };
+      const res = voxelizeZoneToBedrock(zone, tmp, cap.dbWriter);
+
+      assert.ok(res.cliffFillColumns >= 400, `Expected sea stack columns to trigger deep cliff fill, got ${res.cliffFillColumns}`);
+      // Sea stack center (16, 16): seaMc=64, seabed=24, top=144. Every block from 24..143 must be solid!
+      let diorite = 0, calcite = 0;
+      for (let y = 24; y <= 140; y++) {
+        const b = cap.getBlock(16, y, 16);
+        assert.notEqual(b, "minecraft:air", `Sea stack must not be hollow at y=${y}`);
+        if (b === "minecraft:diorite") diorite++;
+        if (b === "minecraft:calcite") calcite++;
+      }
+      assert.ok(diorite > 40 && calcite > 15, `Expected ~70/30 diorite/calcite mix, got diorite=${diorite}, calcite=${calcite}`);
+
+      // Narrow bridge center (42, 30): deck at y=82..84 is solid, space underneath y=66..80 is OPEN AIR!
+      assert.notEqual(cap.getBlock(42, 84, 30), "minecraft:air", "Bridge deck must be solid");
+      for (let y = 66; y <= 80; y++) {
+        assert.equal(cap.getBlock(42, y, 30), "minecraft:air", `Bridge underside must stay open at y=${y}`);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
