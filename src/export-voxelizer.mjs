@@ -992,7 +992,7 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
           if (seaMc !== null && gy <= seaMc + 1 && touchesWater) lowestNb = Math.min(lowestNb, seaMc - seabedDepth);
           put(gy, gb.surface);
           const seaRef = seaMc !== null ? seaMc : baseMc;
-          const cliffTargetFloor = seaMc !== null ? Math.min(baseMc ?? (seaMc - seabedDepth), seaMc - seabedDepth) : baseMc;
+          const cliffTargetFloor = seaMc !== null ? (seaMc - seabedDepth) : baseMc;
           const lowestMat = gM[k];
           const cliffEligible = CLIFF_FILL_MATERIALS.has(lowestMat) || (lowestMat === MATERIAL.FOLIAGE && isFoliageOnCliff(i, j, gy));
           const narrowSpan = solidTerrain && kd === 1 && topS[k] === SURFACE.STRUCTURE && seaRef !== null && gy > seaRef + 3 && isNarrowBridgeOrArch(i, j, gy);
