@@ -10,7 +10,7 @@ Scope: every realm, biome and landmark megastructure in the full world, not one 
 
 - **Asset** = a block, slab, stair, wall, pane, fixture or decorative piece, plus its texture set.
 - **Draw Things notes** describe palette, surface finish, weathering and emission so textures can be generated consistently.
-- **Clean / extracted** variants are described in section 3. Unless noted, structural materials want both variants.
+- **Clean / extracted** provenance is purely economic/systems-level (section 3)—no duplicate texture variants are needed.
 - **Stand-ins**: until a custom asset exists, the builder paints a vanilla placeholder (section 11). Vanilla redstone lamps, torches and lanterns remain valid stand-ins and accents. **Shroomlights are not used.**
 - Suggested IDs use a neutral namespace such as `world:` or the modpack's own namespace. Final IDs are up to the modpack; the builder maps them on our side.
 
@@ -26,7 +26,7 @@ Across the 148 exported zones, 45.1% of placed structures are tagged with the ex
 |---|---|
 | Block shapes | Full block plus slab, stairs and wall where the material is masonry, timber or metal; pane for glass; thin plate for panels |
 | Texture size | Consistent base resolution across the set (16x16 minimum, higher if the pack standard allows), tileable |
-| Variants | Clean and extracted where applicable; weathered and pristine where the style calls for it; lit and unlit for fixtures |
+| Variants | Weathered and pristine where the style calls for it; lit and unlit for fixtures (no separate clean/extracted textures needed) |
 | Emission | Emissive map or a separate lit texture for crystals, lamps, neon, glow-windows and conduits |
 | Transparency | Alpha for glass, grates, nets, foliage cards and phantom stone |
 | Naming | Neutral descriptive names (`brass_clockwork_plate`, `void_masonry_bruised`), no setting-specific proper nouns |
@@ -34,19 +34,13 @@ Across the 148 exported zones, 45.1% of placed structures are tagged with the ex
 
 ---
 
-## 3. Clean vs. extracted materials
+## 3. Clean vs. extracted goods (provenance, not textures)
 
-Clean and extracted are **both economic and visual**. The economy records which one a good is, and the texture shows it.
+Clean and extracted are **purely economic and provenance-based**, not separate visual textures—a clean material and an extracted one look the same, so Draw Things does **not** need duplicate texture variants for them.
 
-**Authentication:** goods are authenticated in-game by **regional assayer / authentication NPCs** fitting each culture's own social structures—for example, port customs offices in coastal cities, guild assayers or market stewards in trade hubs, wardens or temple elders in traditional communities, and local clerks or arbiters elsewhere. An authenticator inspects a good and certifies it as clean (hand-worked, salvaged, repaired, weathered) or extracted (industrial, stripped, machine-cut). The visual tells below let players and NPCs read the difference at a glance, while the certification itself comes through each culture's local authority.
-
-| | Clean | Extracted |
-|---|---|---|
-| Origin | Hand-worked, salvaged, repaired, reused | Industrial, stripped, mass-produced |
-| Surface tells | Uneven tone, tool marks, worn edges, patina, salt or soot staining, visible repairs, mismatched reused pieces, rope or strap lashings | Straight saw or machine cuts, uniform grain and colour, sharp edges, rivets, stamped plates, fresh unweathered faces, drill holes |
-| Examples | Salvaged ship timber, hand-dressed limestone, plank walkways with hand-fitted steel strap bracing, patched sailcloth, re-forged brass fittings | Quarry-cut stone blocks, mill-sawn lumber, rolled steel plate, machined industrial panels |
-
-Suggested naming: `<material>` for clean and `<material>_extracted` for extracted, sharing one base texture so a single generated texture can produce both with an overlay.
+- **Clean (non-extractive):** sourced through non-violent, non-block-breaking methods—such as respawning gathering nodes, sanctioned guild harvesting or hunts/bounties, or legitimate trade with guilds, concerns, and traders (examples are illustrative, not exhaustive).
+- **Extracted:** obtained through raw block-breaking, strip mining, poaching, or mob farming.
+- **Regional authentication & trade:** how sourcing is checked depends on each culture's own social structures and local authentication authorities (such as customs offices, guild assayers, market stewards, elders, or local clerks). Civilized markets may require provenance approval to trade legitimately within their walls—pushing uncertified/extracted goods toward fences or unregulated channels—while other places may not care how goods were obtained.
 
 ---
 
@@ -415,7 +409,7 @@ Each megastructure gets its own material set so it reads as a distinct landmark 
 
 - **Martial systems**: weapons, armour, combat skills and training spaces (arenas, barracks, guild halls).
 - **Magickal systems**: spellcasting, crystals, wards, arcane materials and magical lighting.
-- **Trade systems**: markets, merchants, regional assayers and culture-specific authentication authorities (port customs, guild stewards, local elders, etc.), clean vs. extracted certification, regional goods.
+- **Trade systems**: markets, merchants, regional provenance authentication fitting each culture's social structures, legitimate trade vs. fences/unregulated channels for extracted goods, regional goods.
 - **Gathering systems**: mining, logging, harvesting and fishing, tied to regional resources, with work and energy costs conserved.
 - **Multi-dimension and waypoint travel**: waypoint crystals, local transit shards, zone passages and gateways between realms and dimensions.
 - **Full vertical height without a skybox ceiling**: custom dimensions spanning -512..512, true 1:1 vertical scale, skyboxes stripped so flight into space is possible.
@@ -428,7 +422,7 @@ Each megastructure gets its own material set so it reads as a distinct landmark 
 
 ## 10. Asset priority suggestion
 
-1. Shared structural, maritime and interior set, clean and extracted variants.
+1. Shared structural, maritime and interior set.
 2. Custom lighting fixtures for every style in section 5.
 3. Crystal and waypoint set.
 4. Realm sets for every starting choice in section 7, including the planned abyssal void realm.
@@ -490,7 +484,7 @@ const CUSTOM_BLOCKS = {
 
 - Lookup order: zone or megastructure override, then region/style override, then `*` default, then the current vanilla mapping. Without the custom pack, worlds build exactly as now.
 - Walkway bracing is a placement rule: plank walkways and bridges get braced-plank or steel strap pieces along edges and joints, not solid metal.
-- Clean vs. extracted: an override can carry both IDs; the builder picks clean for hand-built and salvaged structures and extracted for industrial sources.
+- Clean vs. extracted: handled by item/provenance metadata in the economy system rather than separate world-placement block textures.
 - Lights: `lightToBlock()` can map each exported light to the regional fixture, with lit redstone lamps, torches or lanterns as stand-ins, replacing shroomlight and glowstone.
 - The mapping from neutral style labels to zones and regions is in the appendix.
 
