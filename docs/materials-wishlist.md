@@ -30,7 +30,13 @@ Across the 148 exported zones, 45.1% of placed structures are tagged with the ex
 | Emission | Emissive map or a separate lit texture for crystals, lamps, neon, glow-windows and conduits |
 | Transparency | Alpha for glass, grates, nets, foliage cards and phantom stone |
 | Naming | Neutral descriptive names (`brass_clockwork_plate`, `void_masonry_bruised`), no setting-specific proper nouns |
-| Pairing | Matching Java and Bedrock pack entries with the same IDs, for crossplay |
+| Pairing | Matching Java (`pack_format` 34 for NeoForge 1.21.1) and Bedrock resource pack entries with the same IDs, for crossplay |
+
+### Provisional rendering & intentional fallback
+
+The initial world state is already established—civilizations, cities, guilds, and civic institutions are **physically built** in the exported world (with the wilds stretching beyond for natural modded terrain, player claims, and optional random teleports at character creation).
+
+While custom regional Draw Things packs stream in on demand, every hub renders **provisionally** using intentional vanilla placeholders mapped by our builder (for example: diorite/calcite for coastal limestone, iron blocks for weathered steel, oak/spruce planks for maritime timber, redstone lamps and torches for fixtures) rather than untextured/missing blocks. As each custom block ID lands, the builder swaps its placeholder cleanly via the override hook in section 11—so every starting region is immediately playable on day one and upgrades visually as its regional pack arrives.
 
 ---
 
@@ -402,6 +408,20 @@ Each megastructure gets its own material set so it reads as a distinct landmark 
 - **Crystal palace**: pale stone, crystal floors and walls.
 - **Submerged art-deco towers**: dark art-deco obsidian, gold-lit windows.
 - **Spacecraft deck**: deck plating, dark metal panels, lit consoles.
+
+### Sky, atmosphere and high-altitude blocks
+
+Because custom dimensions span the full `-512..512` vertical range with skyboxes stripped (allowing airship transit and flight all the way into upper atmosphere and space), the asset set also needs lightweight sky and atmosphere blocks for high-altitude transition layers, floating islands, and multi-dimension skies:
+
+| Asset | Draw Things notes |
+|---|---|
+| Soft cloud / cumulus block | Translucent/alpha fluffy white-grey cloud volume, seamless, non-solid feel for high-altitude cloud decks |
+| Horizon mist / sea-fog block | Faint translucent pale-blue/white mist for coastal valleys, waterfalls, and deep-sea drop-offs |
+| Upper-atmosphere haze / stratocumulus | Thin pale-indigo translucent wisp layer for climbing from sky toward space |
+| Starfield / deep-space dust veil | Subtle translucent dark-indigo with pinprick starlight/nebula glow for orbital and cosmic zones |
+| Iridescent aurora / aether-stream ribbon | Softly glowing translucent cyan/violet/gold curtain for high skies, crystalline realms, and magical peaks |
+| Flood-light haze / bleached sky-mist | Warm luminous pale-gold/white translucent veil for light-flooded realms |
+| Void-miasma / abyssal fog | Dark bruised-purple/charcoal translucent drift for abyssal void realms |
 
 ---
 
