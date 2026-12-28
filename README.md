@@ -107,6 +107,10 @@ node src/cli.mjs build-region \
 
 Pass `--world-source <dir>` / `--atlas-data <dir>` or set `ETHEIRYS_WORLD_SOURCE_DIR` / `ETHEIRYS_ATLAS_DATA_DIR`.
 
+## Docs
+
+- [`docs/materials-wishlist.md`](docs/materials-wishlist.md): region-by-region blocks and textures vanilla Minecraft and Create lack, across all 148 atlas zones, for custom asset generation and builder palette overrides.
+
 ## Tests
 
 ```bash
