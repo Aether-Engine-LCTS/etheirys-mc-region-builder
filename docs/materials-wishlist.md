@@ -1,128 +1,513 @@
-# Etheirys Materials Wishlist: All 148 Zones
+# World Asset, Lighting, Megastructure and Systems Specification
 
-For Claude (systems, modpack, block IDs) and Pandora (Draw Things texture generation, starting from Fae's `/Apps/src/minecraft-asset-studio/` on SEASIDE).
+A catalog of the blocks, textures, lighting fixtures, megastructure materials and core systems the world build needs beyond what vanilla Minecraft and Create 6 provide. It is written for the systems/modpack side and for texture generation (Draw Things), and it uses **neutral architectural and biome labels** throughout the main body. The exact mapping from these labels to our 148 exported zones lives in the [Builder Mapping Appendix](#builder-mapping-appendix-internal) at the bottom, which is for our own builder only.
 
-This lists the blocks and textures that vanilla Minecraft and Create 6 don't have, for every region we are building. It is grounded in our real exports: the 148-zone atlas (`etheirys-atlas-data/data/atlas_layout.json`), the material audit of the six expansion zips Mrrowr-murrr exported (`material_audit.json`), and the 20 `MaterialClass` values the exporter writes and the builder paints.
+Scope: every realm, biome and landmark megastructure in the full world, not one starting city. Players choose where they begin, so every region needs its own complete material set from day one.
 
 ---
 
-## 1. Overview and world status
+## 1. How to read this catalog
 
-- **Pipeline:** [`etheirys-ffxiv-exporter`](https://github.com/Aether-Engine-LCTS/etheirys-ffxiv-exporter) at `4e3e57c` (FFXIV client data to per-zone heightmaps, 20-class materials, vertical wall spans, up to 16 interior layers, and `lights.json`) feeding [`etheirys-mc-region-builder`](https://github.com/Aether-Engine-LCTS/etheirys-mc-region-builder) at `1ecf027` (pure-Node Bedrock LevelDB `.mcworld` compiler, plus Java Anvil and datapack output).
-- **Coverage:** all **148 atlas zones** exported across six expansions: A Realm Reborn 51, Heavensward 21, Stormblood 24, Shadowbringers 17, Endwalker 21, Dawntrail 14.
-- **Dimensions:** four Bedrock custom dimensions, each with `min_y -512` and a height range of 1024, so the full 1:1 vertical span of **-512..512** with no skybox ceiling (FFXIV skyboxes are stripped so you can fly to the Moon):
+- **Asset** = a block, slab, stair, wall, pane, fixture or decorative piece, plus its texture set.
+- **Draw Things notes** describe palette, surface finish, weathering and emission so textures can be generated consistently.
+- **Clean / extracted** variants are described in section 3. Unless noted, structural materials want both variants.
+- **Stand-ins**: until a custom asset exists, the builder paints a vanilla placeholder (section 11). Vanilla redstone lamps, torches and lanterns remain valid stand-ins and accents. **Shroomlights are not used.**
+- Suggested IDs use a neutral namespace such as `world:` or the modpack's own namespace. Final IDs are up to the modpack; the builder maps them on our side.
 
-| Dimension | Name | Zones |
-|---|---|---:|
-| `etheirys:source` | The Source (Etheirys) | 111 |
-| `etheirys:first` | The First (Norvrandt) | 14 |
-| `etheirys:special` | Eureka, Diadem and the Thirteenth | 13 |
-| `etheirys:cosmos` | The Sea of Stars and the Ancient World | 10 |
+### Current export signal (why the catalog is broad)
 
-- **Scale:** 1 yalm = 1 block, true 1:1, vertical scale preserved even where that costs Bedrock achievements.
-- **Where we are:** the Limsa cluster builds and boots on BDS 1.26.71 with no errors. The latest Limsa build fills the salt-pillar sea stacks and cliff gaps down to the seabed with diorite and calcite. The six zips on Drive are still the earlier 8-layer export (tuned materials, but no `walls.bin.gz`), so interiors, walls and ships are waiting on the fresh re-export from `4e3e57c`.
-- **What the current export tells us about materials:** across all 148 zones, placed structures are tagged **45.1% `stoneWall`**, the classifier's generic fallback. 39 zones are above 70% `stoneWall`, mostly trial arenas but also interiors like The Hourglass, The Roost and Blue Sky, and cities like Radz-at-Han (80%), Old Sharlayan (73%) and Eulmore (71%). `interiorFloor` never triggered in this export. `shipHull` is only 0.07% because Limsa's hulls (`hune`/`hun1b`) were missed; that rule is fixed in `4e3e57c`. So the region palettes below are what should replace that fallback once custom blocks exist. The export has **48,337 light sources** and the atlas lists **190 aetherytes across 64 zones**.
+Across the 148 exported zones, 45.1% of placed structures are tagged with the exporter's generic masonry fallback, and 39 zones are above 70% fallback, including several cities and most arena-style zones. One fallback currently stands in for dozens of distinct masonries, which is why each biome and architectural style below gets its own stone, timber, metal, glass and roof set.
 
-### The 20 exporter material classes and what the builder paints today
+---
 
-| # | `MaterialClass` | Current vanilla placeholder in `export-voxelizer.mjs` | Gap |
+## 2. Delivery format for assets
+
+| Item | Request |
+|---|---|
+| Block shapes | Full block plus slab, stairs and wall where the material is masonry, timber or metal; pane for glass; thin plate for panels |
+| Texture size | Consistent base resolution across the set (16x16 minimum, higher if the pack standard allows), tileable |
+| Variants | Clean and extracted where applicable; weathered and pristine where the style calls for it; lit and unlit for fixtures |
+| Emission | Emissive map or a separate lit texture for crystals, lamps, neon, glow-windows and conduits |
+| Transparency | Alpha for glass, grates, nets, foliage cards and phantom stone |
+| Naming | Neutral descriptive names (`brass_clockwork_plate`, `void_masonry_bruised`), no setting-specific proper nouns |
+| Pairing | Matching Java and Bedrock pack entries with the same IDs, for crossplay |
+
+---
+
+## 3. Clean vs. extracted materials
+
+Clean and extracted are **both economic and visual**. The economy records which one a good is, and the texture shows it.
+
+**Authentication:** goods are authenticated in-game by **assayer / customs NPCs**, modeled on port customs offices. An assayer inspects a good and certifies it as clean (hand-worked, salvaged, repaired, weathered) or extracted (industrial, stripped, machine-cut). The visual tells below let players and NPCs read the difference at a glance, but the certification itself comes from the NPC.
+
+| | Clean | Extracted |
+|---|---|---|
+| Origin | Hand-worked, salvaged, repaired, reused | Industrial, stripped, mass-produced |
+| Surface tells | Uneven tone, tool marks, worn edges, patina, salt or soot staining, visible repairs, mismatched reused pieces, rope or strap lashings | Straight saw or machine cuts, uniform grain and colour, sharp edges, rivets, stamped plates, fresh unweathered faces, drill holes |
+| Examples | Salvaged ship timber, hand-dressed limestone, plank walkways with hand-fitted steel strap bracing, patched sailcloth, re-forged brass fittings | Quarry-cut stone blocks, mill-sawn lumber, rolled steel plate, machined industrial panels |
+
+Suggested naming: `<material>` for clean and `<material>_extracted` for extracted, sharing one base texture so a single generated texture can produce both with an overlay.
+
+---
+
+## 4. Shared structural, maritime and interior materials
+
+| Asset | Draw Things notes |
+|---|---|
+| **Plank walkway with steel strap bracing** | Walkways are **mostly planks braced by metal**, not solid metal slabs. Weathered planks with dark steel straps, bolts and brackets at joints and edges. Iron blocks are only a placeholder for steel, because iron is a different shade. |
+| Weathered steel | Cool grey, slightly blue-dark, rust streaks, worn edges; plates, straps, brackets, railings |
+| Steel grate / grating | See-through floor, drain and catwalk texture |
+| Weathered ship timber | Tarred dark brown hull planks, salt-bleached edges, caulked seams |
+| Ship deck planking | Scrubbed lighter timber, parallel seams, pitch lines |
+| Coiled rope and rigging | Hemp rope coil, rope-wrapped posts, thin rigging lines |
+| Canvas sailcloth | Off-white woven canvas, seams, patches; dyed variants for banners and awnings |
+| Fishing net / cargo net | Rope mesh, alpha cut-out |
+| Warm interior wood floor | Worn boards, darker near walls |
+| Wood wainscot / panelling | Lower-wall panelling for inns, guild halls, offices |
+| Plaster interior wall | Warm off-white plaster over stone |
+| Stone tile interior floor | Worn flagstone, polished variants for civic halls |
+| Stained and leaded glass | Lead cames, coloured panes; palette per architectural style |
+| Crate, barrel, sack, chest | Harbour and market clutter, regional wood tones |
+| Scaffolding timber and lashings | Construction and repair sites |
+| Bridge stone and arch blocks | Dressed voussoirs, keystones, worn parapets |
+
+---
+
+## 5. Custom lighting fixtures by architectural style
+
+Custom fixtures are modeled on the lighting found in each architectural style. Vanilla redstone lamps, torches and lanterns stay available as stand-ins and accents; shroomlights are not used. Each fixture wants a lit texture with emission, and an unlit state where the block type allows it.
+
+| Fixture | Style / where | Draw Things notes |
+|---|---|---|
+| Maritime brass lantern | Coastal ports, ships, docks, harbours | Brass cage, warm amber glass, salt patina, soot at the top; hanging and post versions |
+| Iron wall sconce | Interiors, guild halls, corridors, barracks | Blackened iron bracket, candle or small oil lamp |
+| Gothic candelabra and iron chandelier | Alpine gothic cities, cathedrals, manors | Dark wrought iron, candle clusters, wax drips, warm flame |
+| Gothic streetlamp | Alpine gothic streets and bridges | Tall dark iron post, pointed glass lamp head |
+| Crystal / ether lamp | Crystal cities, crystal-lit caverns, scholar districts | Pale blue-white crystal in a slim metal or stone mount; cool glow |
+| Arcane floating orb | Arcane academies, ancient gardens, ritual sites | Suspended translucent orb with inner swirl, soft coloured glow, faint halo |
+| Industrial steam-lamp | Industrial districts, imperial fortresses, factories | Riveted iron housing, caged glass, faint steam vent, cold or amber light |
+| Clockwork brass floodlight | Clockwork fortress, brass machinery halls | Burnished brass housing, lens rings, warm golden beam glass |
+| Neon / electro-strip panel | Neon megacity, electro-alloy ruins | Dark alloy frame, saturated cyan, magenta and violet emissive strips |
+| Obsidian art-deco glow-window | Submerged art-deco towers | Tall narrow window, warm gold glow, thin gold line trim in near-black stone |
+| Abyssal / void brazier | Abyssal and corrupted-void realms | Rusted iron cage bowl, sickly violet or green flame |
+| Ancient marble brazier | Ancient marble gardens, temples, ruins | White marble pedestal bowl, warm flame, gold trim |
+| Eastern paper lantern | Eastern port cities, inns, gardens, festivals | Warm paper with inked bands, bamboo or wood frame, soft glow |
+| Stone lantern | Eastern gardens, temple paths | Carved grey stone, small warm window |
+| Mesoamerican gold / fire brazier | Tropical stepped-temple cities, jungle ruins | Carved stone bowl with gold inlay, open fire |
+| Desert brass lamp and oil lamp | Desert cities, bazaars | Pierced brass, coloured glass, warm glow |
+| Forest hanging lantern | Forest towns, tree-built halls | Carved pale wood or brass, hung from branches or beams |
+| Cold-blue fuel lamp | Imperial industrial sites, frozen imperial ruins | Cold blue flame behind glass, dark metal housing |
+| Lunar soft-light panel | Lunar colony, observatory | Rounded white panel, diffuse pale light |
+| Stardust ember light | Deep-space void realm | Dim points of dying-star light embedded in dark stone |
+| Brazier / fire bowl (generic) | Camps, temples, barracks | Iron or stone bowl, flame; torch stand-in |
+| Campfire and torch post | Wilderness, roads | Regional post material |
+
+---
+
+## 6. Crystal, waypoint and magical materials
+
+| Asset | Draw Things notes |
+|---|---|
+| Waypoint crystal (blue) | Deep blue translucent crystal, lighter glowing core, emissive; large and small versions |
+| Waypoint base / plinth | Carved stone or metal base with inlay ring |
+| Local transit shard | Small blue crystal on a post or wall mount |
+| Aspected crystal, fire / ice / wind / earth / lightning / water | Colour per aspect, internal glow, faceted |
+| Corrupted crystal | Jagged blue-violet or crimson clusters erupting from rock |
+| Light-aspected crystal | Lavender and pale violet, soft inner glow |
+| Ancient-tech glowing node | Dark alloy frame with cyan or red emissive lines |
+| Arcane rune stone | Carved stone with faintly glowing glyph lines |
+| Magical glass / ward pane | Translucent tinted pane with faint pattern |
+
+---
+## 7. Realm and biome catalog
+
+Each entry lists the terrain, masonry, timber, metal, glass, roof and detail assets that realm needs, with Draw Things notes. Lighting fixtures refer to section 5.
+
+### 7.1 Coastal limestone and maritime timber
+
+- **Limestone sea-stack stone**: pale cream-grey, chalky, salt-streaked, horizontal weathering bands.
+- **Whitewashed masonry**: warm white lime render over stone, chipped to show grey stone beneath; arches, bridges, towers.
+- **Whitewash with blue-green painted trim**: painted bands, roof edges.
+- **Harbour stone paving**: pale worn slabs, wet and darker near water.
+- **Maritime timber**: plank walkways with steel strap bracing, docks, piers, weathered ship timber, deck planking.
+- **Rope, rigging, sailcloth, nets**.
+- **Warm interior wood**: floors, wainscot, beams for inns, guild halls and barracks.
+- **Coastal countryside**: ochre and cream rock, dry grass, palms, coastal scrub, timber farm fences, hide-and-timber tribal huts.
+- **Coastal housing ward**: plaster-and-timber cottages, terracotta roof tiles, hedges.
+- **Lighting**: maritime brass lanterns, iron sconces.
+
+### 7.2 Arid desert sandstone and oasis plaster
+
+- **Desert sandstone ashlar**: warm golden-tan cut stone, sun-bleached, carved borders.
+- **Brass and gold trim**: warm brass, not yellow gold blocks; lamps, railings, domes.
+- **Painted plaster and tile**: cream and ochre plaster, patterned floor tile, mosaic bands.
+- **Striped awning cloth**: bazaar awnings.
+- **Banded desert rock and cracked dry earth**, red rock variants.
+- **Carnival / pleasure-dome set**: lacquered panels, gilt trim, carnival lights, polished floors.
+- **Imperial gunmetal plating**: dark panels with red accents and rivets, at desert imperial fortresses.
+- **Desert housing ward**: sandstone villas, stucco, clay roof tiles.
+- **Lighting**: desert brass lamps, oil lamps, braziers.
+
+### 7.3 Dense forest, weathered bark and stone ruins
+
+- **Living-wood architecture**: pale carved timber grown into curves, leaf and vine motifs.
+- **Weathered bark and timber framing**, shingled and thatched roofs.
+- **Mossy grey stone**: damp stone with moss in joints, walls, bridges, ruins.
+- **Forest floor**: leaf litter, moss, ferns; flagstone paths.
+- **Ancient forest ruin stone**: carved, root-wrapped, mossy.
+- **Forest housing ward**: timber cottages, hedges, flower beds.
+- **Lighting**: forest hanging lanterns, warm lanterns on posts.
+
+### 7.4 Alpine gothic granite, slate and snow
+
+- **Snow-dusted grey highland stone and granite**.
+- **Gothic grey ashlar**: cold grey cut stone, pointed arches, tracery, gargoyles, finials.
+- **Gothic stained glass**: deep blue and red leaded windows.
+- **Dark slate roofs**, snow-covered variant.
+- **Wrought iron**: railings, gates, lamp brackets.
+- **Dark timber fencing and framing**.
+- **Restoration set**: fresh-cut pale stone, timber scaffolding, new lumber.
+- **Alpine housing ward**: stone townhouses, snowy gardens.
+- **Lighting**: gothic candelabras, chandeliers, gothic streetlamps.
+
+### 7.5 Crystallized blight basin
+
+- **Crystallized grey rock**: dull grey stone fused with blue-violet crystal.
+- **Corrupted crystal clusters**: jagged, faintly glowing.
+- **Frontier masonry and timber**: rough stone, scaffolds, ramps.
+- **Ancient-tech alloy accents** near the crystalline spire (section 8.1).
+- **Lighting**: crystal / ether lamps.
+
+### 7.6 Highland ruins and mountain valleys
+
+- **Highland rock**: grey-brown weathered rock, sparse grass.
+- **Ancient carved stone ruins**: pale columns and arches, overgrown.
+- **Scrap-built metal**: riveted mismatched plates, pipes, gears.
+- **Resin hive walls**: dark amber-brown resin.
+- **Floating mountain isles**: pale rock, cloud-bleached stone, small timber homes.
+- **Lighting**: braziers, iron sconces.
+
+### 7.7 Sky islands and floating rock
+
+- **Floating island rock**: pale stone with grass caps, cloud-bleached undersides.
+- **Tribal timber, rope and feather decoration**.
+- **Cloud-sea stone platforms and bridges**.
+- **Sky-island crystal outcrops**.
+- **Lighting**: crystal lamps, braziers.
+
+### 7.8 Red rock canyons and highland masonry
+
+- **Layered red-orange rock**: rust, ochre and red strata.
+- **Carved highland sandstone masonry**: warm tan, carved motifs.
+- **Monastery stone**: pale carved stone, prayer pillars.
+- **Resistance timber and canvas**: rough timber, canvas tents.
+- **Crystal palace stone**: pale stone with crystal inlay.
+- **Lighting**: braziers, iron lamps.
+
+### 7.9 Eastern cedar, tiled roofs, lacquer and bamboo
+
+- **White plaster panels in dark timber frames**.
+- **Grey-blue curved roof tiles**.
+- **Red lacquered gates, railings and pillars**.
+- **Cedar and dark wood**, bamboo fencing, cherry wood.
+- **Paper shoji screens**, tatami floor mats.
+- **Coral coast**: pink-red coral, turquoise shallows, pale cliffs, stilt houses, timber docks, rope bridges.
+- **River highlands**: plaster and dark timber villages, stone lanterns.
+- **Steppe**: grey steppe stone, felt yurt walls, timber frames.
+- **Long stone-and-timber bridge** with red railings.
+- **Eastern housing ward**: plaster-and-timber houses, gardens, stone lanterns.
+- **Lighting**: eastern paper lanterns, stone lanterns.
+
+### 7.10 Elemental isles
+
+- **Windswept grass isle**: pale ruins, elemental crystal.
+- **Frozen isle**: ice and snow over dark rock, frozen ruins.
+- **Volcanic isle**: basalt, ash, glowing lava cracks.
+- **Flooded isle**: wet stone, flooded ruins, crystal.
+- **Lighting**: elemental crystal glow, braziers.
+
+### 7.11 Tropical coast, jungle and stepped-temple stone
+
+- **Painted stone and stucco**: warm cream, turquoise, red and yellow painted walls, carved stone.
+- **Terracotta and clay roof tiles**, timber balconies, market awnings.
+- **Mountain village stone**: red-brown rock, adobe-like walls, terraces.
+- **Jungle**: dense canopy, reeds, river stone, timber walkways.
+- **Cenote limestone**: pale limestone, moss, giant trees, glowing plants.
+- **Stepped-temple stone**: carved blocks, stair terraces, jade and gold inlay.
+- **Lighting**: mesoamerican gold / fire braziers, hanging lamps.
+
+### 7.12 Red desert frontier and electro-alloy ruins
+
+- **Red sandstone mesas**, dry brush, frontier timber.
+- **Electro-alloy ruins**: dark stone with cyan conductive inlays, glowing lines.
+- **Wind-carved pale rock**, crystal.
+- **Lighting**: neon / electro-strip panels, frontier lanterns.
+
+### 7.13 Northern jungle and jewel-toned city
+
+- **Warm pale sandstone**, lush tropical foliage.
+- **Jewel-toned painted plaster**: turquoise, coral and gold, patterned tile, domes.
+- **Lighting**: brass lamps, hanging lanterns.
+
+### 7.14 Frozen imperial ruins and industrial concrete
+
+- **Brutalist grey concrete**, dark steel, snow drifts, rubble.
+- **Riveted steel plating**, pipes, gantries.
+- **Lighting**: cold-blue fuel lamps, industrial steam-lamps.
+
+### 7.15 Scholar marble city and underground gardens
+
+- **Clean white marble** with blue-grey veins.
+- **Deep blue roofs and trim**, brass fittings.
+- **Tall pale-framed windows**.
+- **Underground garden stone**, glass conservatory panels, planters.
+- **Massive pale blue-white crystal**.
+- **Lighting**: crystal / ether lamps, scholar lamps.
+
+### 7.16 Ancient marble garden realm
+
+- **Bright white marble** paths, railings, planters.
+- **Gold and pale blue trim**.
+- **Ethereal flora**: oversized flowers, glowing plants, crystal-leaved trees.
+- **Creation benches and concept crystals**.
+- **Lighting**: ancient marble braziers, arcane floating orbs.
+
+### 7.17 Lunar regolith and observatory glass
+
+- **Pale moon-dust regolith**: fine grain, small craters.
+- **Crater basalt**: grey-blue stone, darker basalt.
+- **Crisp alabaster observatory masonry**: smooth white marble.
+- **Panoramic dome glass**: clear and pale blue glass.
+- **Rounded lunar machinery**: white and brass panels.
+- **Cosmic colony ground**: alien grasses and vines, pale rock, supply crates and timber.
+- **Lighting**: lunar soft-light panels.
+
+### 7.18 Deep-space, nebula and stardust void
+
+- **Dark iridescent void-basalt**: near-black with oil-slick colour shifts.
+- **Stardust-veined slate**: dark slate with fine glittering veins.
+- **Shattered crystalline-memory glass**: broken translucent shards with faint inner images or colour.
+- **Translucent phantom-architecture stone**: semi-transparent pale stone, fading edges.
+- **Dying-star emissives**: dim warm and cool points of light embedded in dark surfaces.
+- **Broken floating fragments** and dark stone arenas.
+- **Lighting**: stardust ember lights.
+
+### 7.19 Light-flooded, bleached and crystalline realms
+
+- **Bleached chalk-stone**: white chalk cliffs, pale pebbles.
+- **Iridescent prism-crystal**: rainbow-sheened crystal, violet crystal trees, purple-tinged rock.
+- **Pale crystal-city masonry**: white-grey stone with blue crystal inlays.
+- **White-and-gold opulence**: polished white stone, gold trim, rich carpets.
+- **Ornate sandstone domes**: pale gold sandstone, domed roofs, carved arches.
+- **Sun-bleached desert ruins**, crystalline frozen-light formations.
+- **Lighting**: crystal / ether lamps.
+
+### 7.20 Faerie glade
+
+- **Lush fae-wood**: pale twisting wood, moss, flowers.
+- **Pastel marble**: pink, lilac and mint marble.
+- **Fae stained glass**: soft pastel leaded glass.
+- **Flower-field ground cover**, castle stone.
+- **Lighting**: arcane floating orbs, crystal lamps.
+
+### 7.21 Jungle ruins and submerged art-deco obsidian
+
+- **Mossy carved jungle ruin stone**.
+- **Deep-sea coral seabed**: colourful coral, pale sand.
+- **Deep-sea dark art-deco basalt / obsidian**: near-black polished stone, fine gold linework, tall fluted columns.
+- **Warm gold-lit tower windows**: tall narrow windows glowing warm gold.
+- **Lighting**: obsidian art-deco glow-windows.
+
+### 7.22 Abyssal, corrupted-aether and dark-gothic void realm
+
+This realm is planned in the world atlas but is **not yet among the 148 exported zones**, so its assets are specified ahead of export.
+
+- **Charred obsidian crust**: black, cracked, ash-dulled.
+- **Crimson and violet corrupted-crystal veins**.
+- **Bruised-purple void-masonry**: dark purple-grey stone, cracked.
+- **Rusted iron-cage stonework**: stone bound in rusted iron bars and cages.
+- **Abyssal gothic arches**: dark pointed arches, broken spires.
+- **Lighting**: abyssal / void braziers with sickly glow.
+
+### 7.23 Volcanic basalt and obsidian
+
+- **Basalt columns**, dark volcanic rock.
+- **Obsidian**: glassy black, sharp edges.
+- **Ash ground**, glowing lava cracks, cooled lava crust.
+- **Lighting**: braziers, lava glow.
+
+### 7.24 Arena, trial and interior sets
+
+Arena-style zones are mostly tagged with the generic fallback, so they need explicit sets: ship-deck arenas (deck planking, rigging), rock arenas, crystal floors, ancient-tech alloy floors, spacecraft deck plating, dark stone arenas, and ornate pale stone halls. Interiors (inns, guild halls, barracks, suites) need warm wood floors, panelling, rugs, plaster walls and interior fixtures.
+
+---
+## 8. Monumental megastructures and landmarks
+
+Each megastructure gets its own material set so it reads as a distinct landmark rather than a recoloured region.
+
+### 8.1 Crystalline Spire / Ancient Tech Tower
+
+- **Towering faceted crystal blocks**: iridescent cyan and white, large facets, internal glow.
+- **Gilded ancient-tech panelling**: gold-trimmed panels with engraved lines.
+- **Glowing circuit-stone**: stone with emissive circuit traces.
+- **Inlaid royal marble**: polished marble with gold and blue inlay.
+- **Crystal stair and bridge pieces**, crystal archways.
+- **Lighting**: crystal / ether lamps, glowing nodes.
+
+### 8.2 Rusted Sky-Galleon / Floating Stone-Ark
+
+- **Weathered dark-iron hull plating**: rusted, pitted, riveted.
+- **Ancient mossy coffin-stone**: grey stone, moss, carved lids and reliefs.
+- **Corroded bronze filigree**: green-patina bronze scrollwork.
+- **Tattered sky-sailcloth**: torn, faded canvas.
+- **Eerie lantern glass**: green and violet glowing glass.
+- **Chains, anchors, hull ribs**.
+- **Lighting**: eerie green/violet lanterns, void braziers.
+
+### 8.3 Brass Clockwork Colossus / Steampunk Fortress
+
+- **Burnished brass plating**: warm brass, polished faces, tarnished recesses.
+- **Interlocking clockwork gear-blocks**: exposed gears, teeth, axles.
+- **Copper steam-pipes**: copper with verdigris, valves.
+- **Riveted bronze girders**.
+- **Warm golden chronometer glass**: amber-gold glass with dial markings.
+- **White-stone cathedral framing**: pale stone arches and buttresses around the machinery.
+- **Lighting**: clockwork brass floodlights, warm golden glass.
+
+### 8.4 Ancient Orbital / Hex-Alloy Ruins
+
+- **Matte dark hex-alloy**: dark blue-grey metal, hexagonal panel lines.
+- **Glowing cyan and amber neurolink conduits**.
+- **Containment glass** and energy barrier panes.
+- **Holographic / data-node blocks**: translucent glowing panels.
+- **Floating rock and crystal outcrops** around the ruins.
+- **Lighting**: ancient-tech glowing nodes.
+
+### 8.5 Electro-Alloy Neon Megacity and Golden-Glass Memory Plaza
+
+- **Brushed dark cyber-alloy**: dark brushed metal, panel seams.
+- **Neon purple and cyan trim**.
+- **Electro-conduit glass**: glass with glowing conductive lines.
+- **Gilded glass**: translucent warm gold glass, softly glowing.
+- **Luminous marble**: pale marble with soft inner light.
+- **Dark alloy fortress walls**, glass floors, smooth white-and-gold terminal panels.
+- **Lighting**: neon / electro-strip panels.
+
+### 8.6 Lunar Regolith and Observatory
+
+- **Pale moon-dust regolith**, crater basalt.
+- **Crisp alabaster observatory masonry**.
+- **Panoramic dome glass**.
+- **Lighting**: lunar soft-light panels.
+
+### 8.7 Other landmarks worth distinct sets
+
+- **Imperial fortress gates and drydocks**: gunmetal plating, riveted steel, gantries, cold blue lamps.
+- **Carnival pleasure dome**: lacquer, gilt, carnival lights.
+- **Giant stone bridge**: massive bridge stone, banners, statues.
+- **Crystal palace**: pale stone, crystal floors and walls.
+- **Submerged art-deco towers**: dark art-deco obsidian, gold-lit windows.
+- **Spacecraft deck**: deck plating, dark metal panels, lit consoles.
+
+---
+
+## 9. Core systems
+
+- **Martial systems**: weapons, armour, combat skills and training spaces (arenas, barracks, guild halls).
+- **Magickal systems**: spellcasting, crystals, wards, arcane materials and magical lighting.
+- **Trade systems**: markets, merchants, customs and assayer offices, clean vs. extracted certification, regional goods.
+- **Gathering systems**: mining, logging, harvesting and fishing, tied to regional resources, with work and energy costs conserved.
+- **Multi-dimension and waypoint travel**: waypoint crystals, local transit shards, zone passages and gateways between realms and dimensions.
+- **Full vertical height without a skybox ceiling**: custom dimensions spanning -512..512, true 1:1 vertical scale, skyboxes stripped so flight into space is possible.
+- **Maritime and ship support**: deep oceans, docks at different heights, ships as structures, later boats and ships as travel.
+- **Player-selected starting hubs**: a character-creation flow at the very start places each player in the region or dimension they choose, so they can pursue whatever stories they want: coastal, alpine, desert, forest, eastern, tropical, crystalline, void, cosmic and more. Every realm therefore needs its full material, lighting and interior set, not just one city.
+- **Lighting placement**: fixtures placed from the exported light sources (48,337 across the exported zones), choosing style by region and warm vs. cool by light colour.
+- **Housing**: housing wards in several regions are natural later homes.
+
+---
+
+## 10. Asset priority suggestion
+
+1. Shared structural, maritime and interior set, clean and extracted variants.
+2. Custom lighting fixtures for every style in section 5.
+3. Crystal and waypoint set.
+4. Realm sets for every starting choice in section 7, including the planned abyssal void realm.
+5. Megastructure sets in section 8.
+6. Arena and interior detail sets.
+
+---
+
+## 11. Builder integration hook (internal)
+
+The builder already has the two lookup points a custom palette needs:
+
+1. `materialToBlocks(...)` in `src/export-voxelizer.mjs` maps each of the 20 exporter material classes to vanilla blocks.
+2. `getRegionPalette(regionName, dimensionId)` picks the region terrain palette (`REGION_PALETTES`, `DEFAULT_PALETTE`, `SPECIAL_PALETTE`, and the coastal city palette for two city zones).
+
+| # | Material class | Current vanilla placeholder | Target custom asset family |
 |---:|---|---|---|
 | 0 | `empty` | air | |
-| 1 | `terrainDefault` | region palette terrain | region soils and ground covers |
-| 2 | `cliffRock` | region cliff list (Limsa: calcite/diorite) | region-specific cliff stone |
-| 3 | `sand` | sand / sandstone | lunar regolith, coloured sands |
-| 4 | `snow` | snow block / packed ice | |
+| 1 | `terrainDefault` | region palette terrain | biome soils and ground covers (section 7) |
+| 2 | `cliffRock` | region cliff list | biome cliff stone |
+| 3 | `sand` | sand / sandstone | desert sands, lunar regolith |
+| 4 | `snow` | snow block / packed ice | snow, ice, ash |
 | 5 | `water` | water | |
 | 6 | `lava` | lava / magma | |
-| 7 | `stoneWall` | region `struct` + stone bricks + cobblestone (Limsa: calcite/diorite/quartz) | **biggest gap**: one fallback for dozens of masonries |
-| 8 | `marbleQuartz` | smooth quartz / quartz / calcite | whitewash, marble, plaster variants |
+| 7 | `stoneWall` | region structure + stone bricks + cobblestone | per-style masonry (largest gap) |
+| 8 | `marbleQuartz` | smooth quartz / quartz / calcite | whitewash, marble, plaster |
 | 9 | `woodTimber` | spruce / oak planks | regional timbers |
-| 10 | `shipHull` | dark oak / spruce planks | weathered, tarred hull timber |
-| 11 | `sailCloth` | white wool | canvas, dyed sails, banners, awnings |
-| 12 | `roofTile` | prismarine (Limsa) or brick / deepslate bricks | regional roof tiles |
-| 13 | `metalIron` | iron block / deepslate bricks | **steel** (iron is the wrong shade), brass, bronze, electrope |
-| 14 | `glassWindow` | glass | stained, leaded, coloured and glowing glass |
+| 10 | `shipHull` | dark oak / spruce planks | weathered ship timber, hull plating |
+| 11 | `sailCloth` | white wool | canvas, sails, awnings, felt |
+| 12 | `roofTile` | prismarine, brick or deepslate bricks | regional roof tiles, slate, thatch |
+| 13 | `metalIron` | iron block / deepslate bricks | weathered steel, brass, bronze, hex-alloy, cyber-alloy |
+| 14 | `glassWindow` | glass | stained, leaded, coloured, glowing glass |
 | 15 | `foliage` | oak leaves / oak log | regional trees and plants |
-| 16 | `crystalAether` | sea lantern / amethyst | aetheryte and aspected crystal |
-| 17 | `interiorFloor` | oak / spruce planks (+ polished andesite outside Limsa) | warm interior floors, tile, tatami |
-| 18 | `roadCobble` | cobblestone / stone bricks / andesite (Limsa: quartz/diorite/calcite) | paved streets per city |
-| 19 | `lightFixture` | **shroomlight** / glowstone | must become lit redstone lamps, torches, lanterns |
+| 16 | `crystalAether` | sea lantern / amethyst | waypoint and aspected crystal |
+| 17 | `interiorFloor` | oak / spruce planks (+ polished andesite) | warm interior floors, tile, tatami |
+| 18 | `roadCobble` | cobblestone / stone bricks / andesite | paved streets per city |
+| 19 | `lightFixture` | shroomlight / glowstone | custom fixtures (section 5); redstone lamps, torches, lanterns as stand-ins |
 
-Region terrain comes from `REGION_PALETTES` (18 named regions), with `DEFAULT_PALETTE` for the unnamed (`???`) regions and `SPECIAL_PALETTE` (blackstone/basalt) for `etheirys:special`. Limsa city zones 128 and 129 use their own `LIMSA_CITY` palette.
+Once custom block IDs exist, a small override table keyed by **material class + region or style** (optionally zone ID, dimension or megastructure tag) is checked before the vanilla mapping:
 
----
+```js
+// Illustrative only: IDs are placeholders until the asset pack names its blocks.
+const CUSTOM_BLOCKS = {
+  "metalIron|*":                 "world:weathered_steel",
+  "lightFixture|*":              "world:iron_wall_sconce",
+  "lightFixture|coastal":        "world:maritime_brass_lantern",
+  "lightFixture|alpine_gothic":  "world:gothic_streetlamp",
+  "lightFixture|eastern":        "world:eastern_paper_lantern",
+  "lightFixture|neon_megacity":  "world:neon_strip_panel",
+  "crystalAether|*":             "world:waypoint_crystal",
+  "stoneWall|coastal":           "world:whitewashed_masonry",
+  "stoneWall|alpine_gothic":     "world:gothic_grey_ashlar",
+  "stoneWall|stardust_void":     "world:void_basalt_iridescent",
+  "stoneWall|abyssal_void":      "world:void_masonry_bruised",
+  "shipHull|*":                  "world:weathered_ship_timber",
+  "interiorFloor|*":             "world:warm_interior_floor",
+};
+```
 
-## 2. Shared and cross-Etheirys essentials
-
-These are needed in almost every region, so they are worth making first.
-
-### 2.1 Clean vs. extracted (answering Pandora)
-
-Both, but the split is simple: **the economy decides which variant an item is, and the texture shows it.** A clean good and its extracted counterpart can share a base material and differ only in surface tells, so one Draw Things base texture can produce both.
-
-| | Clean (hand-worked, weathered, salvaged, repaired) | Extracted (industrial, stripped, mass-cut) |
-|---|---|---|
-| How it reads | made by hand or recovered and reused; belongs to the place | pulled out at scale by machines; uniform |
-| Texture tells | uneven tone, tool marks, worn edges, patina, salt or soot staining, visible repairs, mismatched reused pieces, rope or strap lashings | straight saw or machine cuts, uniform grain or colour, sharp edges, rivets and stamped plates, fresh unweathered faces, drill holes |
-| Examples | salvaged ship timber, hand-dressed limestone, Lominsan plank walkways with steel strap bracing, patched sailcloth | quarry-cut stone blocks, mill-sawn lumber, rolled steel plate, Garlean machined panels |
-
-Suggested naming: `<material>` for the clean variant and `<material>_extracted` (or `stripped_`) for the other, so recipes and the builder can pick either without new logic.
-
-### 2.2 Lighting (no shroomlights)
-
-Mrrowr-murrr's call: lighting should be **redstone lamps or torches as appropriate, not shroomlights**. Today `lightFixture` paints shroomlight and `lightToBlock()` picks shroomlight or glowstone for warm lights (sea lantern for cool ones). Until custom fixtures exist, the vanilla stand-ins should be **lit redstone lamps** for fixtures and **torches** where an open flame fits.
-
-| Fixture | Where | Draw Things notes |
-|---|---|---|
-| Hanging lantern (warm) | Limsa, inns, ships, markets | brass or dark iron cage, warm amber glass, slight soot at the top; emissive glass |
-| Wall sconce | interiors, guild halls, corridors | iron or brass bracket, candle or small lamp |
-| Streetlamp post | cities: Limsa, Ul'dah, Ishgard, Crystarium, Sharlayan | tall post with a glass lamp head; regional metal and glass colour |
-| Paper lantern | Kugane, Shirogane, Doma, Hingashi housing | warm paper with inked bands, soft glow |
-| Brazier / fire bowl | camps, temples, barracks | iron bowl, flame; torch stand-in |
-| Crystal lamp | Crystarium, Mor Dhona, Labyrinthos | pale blue-white crystal glow |
-| Ceruleum lamp | Garlean sites, Garlemald | cold blue flame behind glass |
-| Electrope / neon strip | Solution Nine, Heritage Found, Everkeep | saturated cyan, magenta, violet emissive lines |
-
-Each fixture wants a lit and unlit state where the block type allows it. The export gives position, colour, range and intensity per light, so warm vs. cool and small vs. large can be chosen automatically.
-
-### 2.3 Aetheryte and crystal
-
-| Block | Where | Draw Things notes |
-|---|---|---|
-| Aetheryte crystal (blue) | 190 aetherytes in 64 zones | deep blue translucent crystal with a lighter glowing core; emissive |
-| Aethernet shard | city aethernet nodes | small blue crystal on a stone or metal base |
-| Aspected / corrupted crystal | Mor Dhona, The Diadem, The Mothercrystal, Azys Lla | Mor Dhona: jagged blue-violet clusters erupting from grey rock; Mothercrystal: pale blue-white |
-| Light-aspected crystal | Lakeland, Crystarium, Il Mheg | lavender and pale violet crystal, soft inner glow |
-| Allagan glowing node | Azys Lla, Crystal Tower area, Allagan ruins | dark alloy frame with cyan or red emissive lines |
-| Dynamis / stardust crystal | Ultima Thule, Mare Lamentorum | dark stone shot with faint star-like points |
-
-### 2.4 Structural, maritime and interior
-
-| Block | Notes |
-|---|---|
-| **Plank walkway with steel strap bracing** | Walkways are **mostly planks, braced by metal**, not solid metal slabs. Texture: weathered planks with dark steel straps, bolts and brackets at the joints. Iron blocks are the placeholder for the steel until modpack steel is wired in, because iron is a different shade. |
-| Weathered steel | cool grey, slightly blue-dark, with rust streaks and worn edges; plates, straps, grates, railings |
-| Steel grate / grating | see-through floor and drain texture |
-| Weathered ship timber | tarred dark brown hull planks, salt-bleached edges, caulked seams |
-| Ship deck planking | scrubbed lighter timber, parallel seams |
-| Coiled rope and rigging | hemp rope coil, rope-wrapped posts, thin rigging lines |
-| Canvas sailcloth | off-white woven canvas, seams and patches; dyed variants for banners and awnings |
-| Fishing net | rope mesh, for docks and ships |
-| Warm interior wood floor | worn oak/spruce boards, darker near walls |
-| Wood wainscot / interior panelling | lower-wall panelling for inns and guilds |
-| Plaster and whitewash interior wall | warm off-white plaster over stone |
-| Stained and leaded glass | lead cames with coloured panes; regional colours (Ishgard blues and reds, Ul'dah ambers) |
-| Crate, barrel, sack | harbour clutter, regional wood tones |
+- Lookup order: zone or megastructure override, then region/style override, then `*` default, then the current vanilla mapping. Without the custom pack, worlds build exactly as now.
+- Walkway bracing is a placement rule: plank walkways and bridges get braced-plank or steel strap pieces along edges and joints, not solid metal.
+- Clean vs. extracted: an override can carry both IDs; the builder picks clean for hand-built and salvaged structures and extracted for industrial sources.
+- Lights: `lightToBlock()` can map each exported light to the regional fixture, with lit redstone lamps, torches or lanterns as stand-ins, replacing shroomlight and glowstone.
+- The mapping from neutral style labels to zones and regions is in the appendix.
 
 ---
 
-## 3. Region-by-region wishlist
+## Builder Mapping Appendix (internal)
 
-Each region lists its zones exactly as they appear in the atlas (territory ID, export folder, place name, dimension), the top materials the current export assigned to placed structures, the number of exported lights and atlas aetherytes, and the signature blocks vanilla and Create lack. "Top exported materials" shows where the generic `stoneWall` fallback is standing in for regional masonry.
+This appendix is for our own builder. It maps the neutral labels in the main catalog to the 148 exported zones in `etheirys-atlas-data/data/atlas_layout.json`, with the material audit of the current expansion exports. Territory IDs, export folders, place names, regions, expansions and dimensions are kept exactly as exported.
+Notes:
 
-### 3.1 A Realm Reborn (51 zones)
+- The abyssal void realm (the Thirteenth, `etheirys:thirteenth` in `dimensions.json`) is planned and reached by gateways in `gateways.json`, but none of the 148 exported zones belongs to it yet.
+- The Crystalline Spire (Crystal Tower) stands inside Mor Dhona (156). The Rusted Sky-Galleon (Void Ark) and the Brass Clockwork Colossus (Alexander) are landmark instances that are not separate zones in the 148-zone atlas; their asset sets are specified so they can be built when their geometry is available.
+- Ten export folders use a different suffix than the atlas folder name (for example `136_s1h1` vs `136_s1h1_test`); territory IDs agree.
 
-#### La Noscea (14 zones)
+### A Realm Reborn (51 zones)
+
+#### La Noscea (14 zones) -> Coastal limestone and maritime timber (7.1)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -141,20 +526,7 @@ Each region lists its zones exactly as they appear in the atlas (territory ID, e
 | 389 | `389_s1fb` | Chocobo Square | `etheirys:source` | stoneWall 50%, cliffRock 27%, foliage 15% | 126 | 0 |
 | 536 | `536_s1tg` | Maelstrom Barracks | `etheirys:source` | marbleQuartz 50%, stoneWall 23%, woodTimber 14% | 35 | 0 |
 
-Signature blocks:
-- **Limestone / calcite sea-stack stone** (salt pillars, cliffs): pale cream-grey, chalky, salt-streaked, with horizontal weathering bands. Vanilla calcite and diorite are close but too uniform.
-- **Lominsan whitewashed masonry**: warm white lime render over stone, chipped to show grey stone beneath; arches, bridges, the Aftcastle.
-- **Whitewashed plaster with blue-green trim**: Limsa's painted bands and roof edges (prismarine is the current stand-in).
-- **Plank walkways with steel strap bracing**, as in 2.4.
-- **Weathered ship timber, deck planking, rope, sailcloth, nets**: hulls (`hune`) are still white in the current build.
-- **Harbour stone paving**: pale worn slabs, wet and darker near the water.
-- **Warm interior wood**: floors, wainscot and beams for the Drowning Wench / Mizzenmast, the Rogue's Guild, the Fisherman's Guild and the Maelstrom Barracks.
-- **Maritime lanterns**: hanging brass-caged lamps (693 lights in the Upper Decks, 599 in the Lower Decks).
-- **La Noscea countryside**: ochre and cream rock, dry grass, palms and coastal scrub, timber farm fences, Kobold timber and hide structures in Outer La Noscea.
-- **Mist housing**: plaster-and-timber cottages, terracotta roof tiles, garden hedges.
-- Trials: The Whorleater (a ship deck arena, 100% `stoneWall`) wants deck planking and rigging; The Navel wants raw rock.
-
-#### Thanalan (15 zones)
+#### Thanalan (15 zones) -> Arid desert sandstone and oasis plaster (7.2); volcanic (7.23)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -174,19 +546,7 @@ Signature blocks:
 | 535 | `535_w1tg` | Flame Barracks | `etheirys:source` | stoneWall 61%, marbleQuartz 25%, lightFixture 8% | 43 | 0 |
 | 796 | `796_w1tz` | Blue Sky | `etheirys:source` | stoneWall 93%, lightFixture 4%, foliage 3% | 246 | 0 |
 
-Signature blocks:
-- **Ul'dahn sandstone ashlar**: warm golden-tan cut stone, sun-bleached, with carved borders.
-- **Ul'dahn brass and gold trim**: warm brass, not yellow gold blocks; lamps, railings, domes.
-- **Painted plaster and tile**: cream and ochre plaster, patterned floor tile, mosaic bands.
-- **Striped awning cloth**: market awnings (Ul'dah has hundreds of `sailCloth` structures).
-- **Desert sandstone and red rock**: banded cliffs, cracked dry earth.
-- **Brass lanterns and braziers**.
-- **The Gold Saucer and Chocobo Square**: lacquered panels, gilt trim, carnival lights, polished floors.
-- **Garlean imperial plating** (Porta Decumana, 21% `metalIron`): dark gunmetal panels with red accents and rivets.
-- **The Goblet housing**: sandstone villas, stucco walls, clay roof tiles.
-- Interiors: The Hourglass and Blue Sky (93% `stoneWall`) want warm interior floors and panelling.
-
-#### The Black Shroud (12 zones)
+#### The Black Shroud (12 zones) -> Dense forest, weathered bark and stone ruins (7.3)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -203,16 +563,7 @@ Signature blocks:
 | 391 | `391_f1fc` | Chocobo Square | `etheirys:source` | stoneWall 29%, foliage 29%, roadCobble 27% | 189 | 0 |
 | 534 | `534_f1tg` | Twin Adder Barracks | `etheirys:source` | stoneWall 74%, lightFixture 10%, woodTimber 9% | 46 | 0 |
 
-Signature blocks:
-- **Gridanian living-wood architecture**: pale carved timber grown into curves, with leaf and vine motifs.
-- **Mossy grey stone**: damp stone with moss in the joints, for walls and bridges.
-- **Forest floor**: leaf litter, moss, ferns; Gridanian flagstone paths (South Shroud is 24% `roadCobble`).
-- **Shroud timber and thatch**: dark timber framing, shingled and thatched roofs.
-- **Warm lanterns** hung from branches and posts.
-- **The Lavender Beds housing**: timber cottages, hedges, flower beds.
-- Interiors: The Roost (83% `stoneWall`) and the Twin Adder Barracks want wood floors and carved panelling.
-
-#### Coerthas, ARR zones (6 zones)
+#### Coerthas, ARR zones (6 zones) -> Alpine gothic granite, slate and snow (7.4)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -223,54 +574,28 @@ Signature blocks:
 | 979 | `979_r1h1` | Empyreum | `etheirys:source` | stoneWall 50%, foliage 18%, woodTimber 18% | 1079 | 0 |
 | 1068 | `1068_r1fd` | Steps of Faith | `etheirys:source` | stoneWall 81%, foliage 8%, woodTimber 8% | 9 | 0 |
 
-Signature blocks:
-- **Snow-dusted grey highland stone** (`iwa` rocks dominate the Central Highlands).
-- **Ishgardian grey ashlar and gothic trim**: cold grey cut stone, pointed arches (Empyreum housing).
-- **Dark timber fencing and framing**.
-- **Iron gates and railings** (weathered steel placeholder).
-- **Ishgardian streetlamps**: tall dark iron posts with warm glass.
-- **Slate roof tiles**, snow-covered variant.
-
-#### Mor Dhona (1 zone)
+#### Mor Dhona (1 zone) -> Crystallized blight basin (7.5); Crystalline Spire (8.1)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 156 | `156_l1f1` | Mor Dhona | `etheirys:source` | stoneWall 54%, foliage 17%, crystalAether 11% | 488 | 1 |
 
-Signature blocks:
-- **Crystallized grey rock**: dull grey stone fused with blue-violet crystal.
-- **Corrupted crystal clusters** (`cry1*` models, 11% `crystalAether`): jagged, faintly glowing.
-- **Revenant's Toll stone and timber**: rough frontier masonry, timber scaffolds and ramps.
-- **Crystal Tower / Allagan alloy** accents.
-
-#### Hingashi, ARR zone (1 zone)
+#### Hingashi, ARR zone (1 zone) -> Eastern cedar, tiled roofs, lacquer and bamboo (7.9)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 641 | `641_e1h1` | Shirogane | `etheirys:source` | stoneWall 60%, woodTimber 15%, foliage 10% | 580 | 0 |
 
-Signature blocks:
-- **Shirogane plaster walls and dark timber**: white plaster panels in dark wood frames.
-- **Grey-blue curved roof tiles**.
-- **Stone lanterns and garden stone**.
-- **Paper lanterns**, cherry wood, bamboo fencing.
-
-#### ARR unnamed-region zones (2 zones)
+#### ARR unnamed-region zones (2 zones) -> Meadow island; scorched special realm
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 1055 | `1055_h1m2` | Unnamed Island | `etheirys:source` | foliage 52%, stoneWall 28%, roadCobble 13% | 64 | 0 |
 | 1166 | `1166_w1fd` | The Memory of Embers | `etheirys:special` | foliage 59%, cliffRock 23%, stoneWall 17% | 23 | 0 |
 
-Signature blocks:
-- **Unnamed Island**: lush meadow grass, wildflowers, pale rocks, dirt paths.
-- **The Memory of Embers** (`etheirys:special`): scorched earth, ember-lit rock, burnt timber.
+### Heavensward (21 zones)
 
----
-
-### 3.2 Heavensward (21 zones)
-
-#### Coerthas, Heavensward zones (6 zones)
+#### Coerthas, Heavensward zones (6 zones) -> Alpine gothic granite, slate and snow (7.4)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -281,17 +606,7 @@ Signature blocks:
 | 559 | `559_r1fe` | Steps of Faith | `etheirys:source` | stoneWall 83%, foliage 8%, woodTimber 7% | 0 | 0 |
 | 886 | `886_r1hx` | The Firmament | `etheirys:source` | stoneWall 51%, foliage 20%, woodTimber 17% | 554 | 0 |
 
-Signature blocks:
-- **Ishgardian gothic grey stone**: cold grey ashlar, carved tracery, gargoyles and finials (Foundation, The Pillars).
-- **Ishgardian stained glass**: deep blue and red leaded windows (`win3a` appears in Foundation).
-- **Dark slate roofs** with snow.
-- **Wrought iron** railings, gates, lamp brackets.
-- **Ishgardian streetlamps** (`lmp*` models are frequent).
-- **The Firmament**: fresh-cut pale stone, new timber scaffolding, restoration lumber.
-- **Cloud Nine inn interior**: warm wood floors, rugs, panelling.
-- **Steps of Faith**: massive bridge stone, banners.
-
-#### Dravania (5 zones)
+#### Dravania (5 zones) -> Highland ruins and mountain valleys (7.6)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -301,14 +616,7 @@ Signature blocks:
 | 432 | `432_d2fa` | Thok ast Thok | `etheirys:source` | stoneWall 79%, woodTimber 21% | 34 | 0 |
 | 478 | `478_d2t1` | Idyllshire | `etheirys:source` | stoneWall 67%, metalIron 17%, woodTimber 7% | 255 | 2 |
 
-Signature blocks:
-- **Dravanian highland rock**: grey-brown weathered rock, sparse grass.
-- **Ancient Sharlayan / Dravanian ruins**: pale carved stone columns and arches, overgrown.
-- **Idyllshire goblin scrap**: riveted mismatched metal plates, pipes, gears (17% `metalIron`), weathered steel placeholder.
-- **Gnath hive resin**: dark amber-brown resin walls (Thok ast Thok).
-- **Churning Mists**: floating rock, cloud-pale stone, Moghome timber.
-
-#### Abalathia's Spine (10 zones)
+#### Abalathia's Spine (10 zones) -> Sky islands (7.7); Ancient Orbital / Hex-Alloy Ruins (8.4)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -323,20 +631,9 @@ Signature blocks:
 | 656 | `656_a2fh` | The Diadem | `etheirys:special` | cliffRock 42%, foliage 41%, stoneWall 12% | 385 | 0 |
 | 901 | `901_a2fx` | The Diadem | `etheirys:special` | foliage 46%, cliffRock 41%, stoneWall 8% | 414 | 0 |
 
-Signature blocks:
-- **Sea of Clouds floating island rock**: pale stone with grass caps, cloud-bleached.
-- **Vanu Vanu timber, rope and feather decoration**.
-- **Azys Lla Allagan alloy**: dark blue-grey metal with hexagonal panel lines and cyan/red glowing seams.
-- **Allagan containment glass and energy barriers**.
-- **Allagan neurolink panels**: dark panels with circuit-like emissive traces.
-- **The Diadem** (`etheirys:special`): sky-island stone, crystal outcrops, clouds.
-- Trials: Singularity Reactor and Containment Bay P1T6 are 100% `stoneWall`; they want Allagan alloy floors and glowing nodes.
+### Stormblood (24 zones)
 
----
-
-### 3.3 Stormblood (24 zones)
-
-#### Gyr Abania (7 zones)
+#### Gyr Abania (7 zones) -> Red rock canyons and highland masonry (7.8)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -348,15 +645,7 @@ Signature blocks:
 | 719 | `719_g3fa` | Emanation | `etheirys:source` | stoneWall 89%, crystalAether 7%, lightFixture 5% | 58 | 0 |
 | 730 | `730_g3fc` | Transparency | `etheirys:source` | crystalAether 94%, snow 4%, stoneWall 1% | 119 | 0 |
 
-Signature blocks:
-- **Gyr Abanian red-orange rock** (`rork*` models dominate): layered rust, ochre and red strata.
-- **Ala Mhigan sandstone masonry**: warm tan carved stone, lion motifs.
-- **Rhalgr's Reach monk stone**: pale carved stone, prayer pillars, braziers.
-- **Resistance timber and canvas**: rough timber, canvas tents.
-- **Royal Menagerie crystal and pale stone** (The Royal Airship Landing is 26% `crystalAether`).
-- Trials: Emanation and Transparency (94% `crystalAether`) want crystal floors.
-
-#### Othard (10 zones)
+#### Othard (10 zones) -> Eastern cedar, tiled roofs, lacquer and bamboo (7.9); coral coast; steppe
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -371,30 +660,14 @@ Signature blocks:
 | 810 | `810_e3fe` | Hells' Kier | `etheirys:source` | stoneWall 64%, cliffRock 32%, lightFixture 3% | 117 | 0 |
 | 824 | `824_e3fg` | The Wreath of Snakes | `etheirys:source` | foliage 40%, stoneWall 31%, woodTimber 28% | 31 | 0 |
 
-Signature blocks:
-- **Ruby Sea coral and pale rock**: pink-red coral, turquoise shallows, pale cliffs.
-- **Confederate timber docks and stilt houses**, rope bridges.
-- **Yanxian plaster and dark timber**, grey curved roof tiles, stone lanterns.
-- **Doman architecture**: dark wood, white plaster, tiled roofs.
-- **Azim Steppe stone and felt**: grey steppe stone, felt yurt walls (canvas-like), timber frames.
-- **Kugane Ohashi**: long timber-and-stone bridge, red railings.
-- Trials: Hells' Kier, The Jade Stoa, Castrum Fluminis want their temple stone, jade and Garlean plating.
-
-#### Hingashi (2 zones)
+#### Hingashi (2 zones) -> Eastern cedar, tiled roofs, lacquer and bamboo (7.9)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 628 | `628_e3t1` | Kugane | `etheirys:source` | woodTimber 36%, stoneWall 30%, marbleQuartz 14% | 587 | 9 |
 | 629 | `629_e3ti` | Bokairo Inn | `etheirys:source` | marbleQuartz 28%, stoneWall 27%, roofTile 15% | 17 | 0 |
 
-Signature blocks:
-- **Kugane white plaster and dark timber** (36% `woodTimber`).
-- **Grey-blue kawara roof tiles** (this Hingashi region is 5% `roofTile`, the highest regional share; Kugane Ohashi alone is 22%).
-- **Red lacquered gates and railings**.
-- **Paper shoji screens** and paper lanterns.
-- **Bokairo Inn**: tatami floor mats, wood floors, paper screens.
-
-#### Stormblood unnamed-region zones (5 zones)
+#### Stormblood unnamed-region zones (5 zones) -> Elemental isles (7.10)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -404,18 +677,9 @@ Signature blocks:
 | 795 | `795_z3fc` | Eureka Pyros | `etheirys:special` | snow 37%, cliffRock 31%, stoneWall 27% | 208 | 0 |
 | 827 | `827_z3fd` | Eureka Hydatos | `etheirys:special` | stoneWall 57%, foliage 19%, woodTimber 7% | 541 | 0 |
 
-Signature blocks:
-- **Eureka Anemos**: windswept grass, pale ruins, elemental crystal.
-- **Eureka Pagos**: ice and snow over dark rock, frozen ruins.
-- **Eureka Pyros**: volcanic rock, ash, glowing lava cracks (the export tags 37% `snow`, likely pale ash).
-- **Eureka Hydatos**: flooded ruins, crystal, wet stone.
-- **Ultimacy**: pale stone arena, metal accents.
+### Shadowbringers (17 zones)
 
----
-
-### 3.4 Shadowbringers (17 zones)
-
-#### Norvrandt (14 zones)
+#### Norvrandt (14 zones) -> Light-flooded and crystalline realms (7.19); faerie glade (7.20); jungle ruins and submerged art-deco obsidian (7.21)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -434,51 +698,27 @@ Signature blocks:
 | 885 | `885_n4fd` | The Dying Gasp | `etheirys:first` | stoneWall 82%, cliffRock 18% | 49 | 0 |
 | 922 | `922_n4ff` | The Seat of Sacrifice | `etheirys:first` | stoneWall 47%, metalIron 25%, foliage 14% | 112 | 0 |
 
-Signature blocks:
-- **Lakeland violet crystal trees and pale stone**: lavender crystal growths, purple-tinged rock.
-- **Crystarium pale stone and crystal**: white-grey masonry with blue crystal inlays, crystal lamps.
-- **Kholusia white chalk cliffs** (`peb*` models) and Eulmore's white-and-gold opulence: polished white stone, gold trim, velvet-coloured carpets.
-- **Amh Araeng desert sandstone and ruins**: pale gold sand, sun-bleached ruins, the crystalline wave of frozen Light.
-- **Il Mheg fae marble and flowers**: pastel marble, flower fields, castle stone.
-- **Rak'tika Greatwood**: mossy Ronkan stone ruins, jungle canopy.
-- **The Tempest coral seabed**: colourful coral, pale sand under the sea.
-- **Amaurot art-deco obsidian**: near-black polished stone with fine gold linework, tall fluted columns.
-- **Amaurot warm gold-lit windows**: tall narrow windows glowing warm gold.
-- **Pendants suite interior**: warm wood floors, rugs, panelling.
-- Trials: The Dying Gasp (100% and 82% `stoneWall`) wants Amaurot stone; The Seat of Sacrifice (25% `metalIron`) wants pale stone and metal.
-
-#### Gyr Abania, Shadowbringers zone (1 zone)
+#### Gyr Abania, Shadowbringers zone (1 zone) -> Shattered rock and rubble arena (7.24)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 897 | `897_n4fe` | Cinder Drift | `etheirys:source` | stoneWall 79%, cliffRock 20%, woodTimber 1% | 86 | 0 |
 
-Signature blocks:
-- **Cinder Drift**: shattered rock and rubble (`rub*` models), broken weapons and debris, scorched stone.
-
-#### Thanalan, Shadowbringers zone (1 zone)
+#### Thanalan, Shadowbringers zone (1 zone) -> Imperial fortress drydocks (8.7)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 934 | `934_n4fg` | Castrum Marinum Drydocks | `etheirys:source` | stoneWall 80%, cliffRock 11%, woodTimber 9% | 45 | 0 |
 
-Signature blocks:
-- **Castrum Marinum Drydocks**: Garlean gunmetal plating, riveted steel, drydock gantries, dark stone.
-
-#### Shadowbringers unnamed-region zone (1 zone)
+#### Shadowbringers unnamed-region zone (1 zone) -> Spacecraft deck (8.7)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 950 | `950_n4fh` | G-Savior Deck | `etheirys:special` | stoneWall 100% | 0 | 0 |
 
-Signature blocks:
-- **G-Savior Deck**: spacecraft deck plating, dark metal panels, lit consoles (100% `stoneWall`, 26 distinct models).
+### Endwalker (18 zones)
 
----
-
-### 3.5 Endwalker (21 zones)
-
-#### Ilsabard (5 zones)
+#### Ilsabard (5 zones) -> Northern jungle and jewel-toned city (7.13); frozen imperial ruins (7.14)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -488,15 +728,7 @@ Signature blocks:
 | 963 | `963_m5t1` | Radz-at-Han | `etheirys:source` | stoneWall 80%, foliage 15%, woodTimber 2% | 654 | 9 |
 | 1095 | `1095_m5fa` | Mount Ordeals | `etheirys:source` | foliage 61%, stoneWall 22%, woodTimber 12% | 35 | 0 |
 
-Signature blocks:
-- **Thavnair sandstone and jungle**: warm pale stone, lush tropical foliage.
-- **Radz-at-Han jewel tones** (80% `stoneWall`): turquoise, coral and gold painted plaster, patterned tile, domes, brass lamps.
-- **Garlemald concrete and steel**: brutalist grey concrete, dark steel, snow drifts, rubble.
-- **Ceruleum blue lamps and pipes**: cold blue glow.
-- **Mount Ordeals**: pale stone shrines, autumn foliage.
-- **The Gilded Araya**: ornate gold-trimmed airship interior.
-
-#### The Northern Empty (4 zones)
+#### The Northern Empty (4 zones) -> Scholar marble city and underground gardens (7.15)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -505,15 +737,7 @@ Signature blocks:
 | 990 | `990_k5ti` | Andron | `etheirys:source` | stoneWall 70%, foliage 21%, lightFixture 2% | 51 | 0 |
 | 995 | `995_k5fa` | The Mothercrystal | `etheirys:source` | crystalAether 95%, stoneWall 5% | 5 | 0 |
 
-Signature blocks:
-- **Sharlayan white marble** (Old Sharlayan 73% `stoneWall`): clean white marble with blue-grey veins.
-- **Sharlayan blue roofs and trim**: deep blue painted or tiled surfaces, brass fittings.
-- **Sharlayan tall windows** (`win02` is frequent): pale framed glass.
-- **Labyrinthos**: underground garden stone, glass conservatory panels, scholar lamps, planters.
-- **The Mothercrystal**: pale blue-white glowing crystal (95% `crystalAether`).
-- **Andron interior**: wood floors, bookshelves, warm lamps.
-
-#### The Sea of Stars (7 zones)
+#### The Sea of Stars (7 zones) -> Lunar regolith and observatory glass (7.17); deep-space, nebula and stardust void (7.18)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -525,38 +749,21 @@ Signature blocks:
 | 1310 | `1310_c1w3` | Oizys | `etheirys:cosmos` | cliffRock 51%, stoneWall 23%, foliage 13% | 110 | 0 |
 | 1319 | `1319_c1w4` | Auxesia | `etheirys:cosmos` | foliage 62%, stoneWall 14%, cliffRock 12% | 123 | 0 |
 
-Signature blocks:
-- **Lunar regolith** (Mare Lamentorum 47% `sand`): pale grey dust with fine grain and small craters.
-- **Lunar rock**: grey-blue stone, darker basalt.
-- **Bestways Burrow glass and marble**: smooth white marble, clear and pale blue glass domes.
-- **Loporrit machinery**: rounded white and brass panels, soft lights.
-- **Ultima Thule dark dynamis stone**: near-black stone with faint star-like flecks, broken floating fragments.
-- **Stardust paving**: dark surface with subtle glittering points.
-- **Sinus Ardorum, Phaenna, Oizys, Auxesia**: cosmic colony ground, alien grasses and vines, pale rock, crates and supply timber.
-- **The Final Day**: dark stone arena (100% `stoneWall`).
-
-#### The World Unsundered (1 zone)
+#### The World Unsundered (1 zone) -> Ancient marble garden realm (7.16)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 961 | `961_n5f1` | Elpis | `etheirys:cosmos` | foliage 50%, stoneWall 27%, cliffRock 17% | 242 | 3 |
 
-Signature blocks:
-- **Elpis white marble**: bright white marble paths, railings and planters.
-- **Elpis gold and pale blue trim**.
-- **Ethereal flora**: oversized flowers, glowing plants, crystal-leaved trees.
-- **Creation benches and concept crystals**.
-
-#### Endwalker Coerthas zone (1 zone)
+#### Endwalker Coerthas zone (1 zone) -> Ornate pale stone hall (7.24)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 968 | `968_r1fz` | Medias Res | `etheirys:source` | stoneWall 90%, foliage 3%, cliffRock 2% | 124 | 0 |
 
-Signature blocks:
-- **Medias Res**: ornate pale stone, pillars, hex-pattern floors (90% `stoneWall`).
+### Dawntrail (17 zones)
 
-#### Endwalker unnamed-region zones (3 zones)
+#### Endwalker unnamed-region zones (3 zones) -> Storm rock, void stone and dark crystal arenas (7.24)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -564,16 +771,7 @@ Signature blocks:
 | 1140 | `1140_z5fb` | The Voidcast Dais | `etheirys:special` | stoneWall 100% | 24 | 0 |
 | 1168 | `1168_z5fc` | The Abyssal Fracture | `etheirys:special` | crystalAether 74%, stoneWall 25%, foliage 1% | 42 | 0 |
 
-Signature blocks:
-- **Storm's Crown**: broken stone and rubble, storm-grey rock.
-- **The Voidcast Dais**: dark void stone, jagged rock (100% `stoneWall`).
-- **The Abyssal Fracture**: dark crystal (74% `crystalAether`), void-corrupted stone.
-
----
-
-### 3.6 Dawntrail (14 zones)
-
-#### Yok Tural (6 zones)
+#### Yok Tural (6 zones) -> Tropical coast, jungle and stepped-temple stone (7.11)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -584,16 +782,7 @@ Signature blocks:
 | 1195 | `1195_y6fa` | Worqor Lar Dor | `etheirys:source` | foliage 50%, cliffRock 45%, stoneWall 5% | 18 | 0 |
 | 1205 | `1205_y6ti` | The For'ard Cabins | `etheirys:source` | foliage 39%, stoneWall 28%, cliffRock 22% | 17 | 0 |
 
-Signature blocks:
-- **Tuliyollal painted stone and stucco**: warm cream, turquoise, red and yellow painted walls, carved stone.
-- **Tuliyollal terracotta and clay roof tiles**, timber balconies, market awnings.
-- **Urqopacha mountain stone** (`wal1*` walls): red-brown rock, adobe-like village walls, terraces.
-- **Kozama'uka jungle**: dense canopy, reeds, river stone, timber walkways, hanging lamps (`lmp01`).
-- **Yak T'el cenote stone**: pale limestone, moss, giant trees, glowing plants.
-- **Worqor Lar Dor**: mountain meadow rock and grass.
-- **The For'ard Cabins inn**: warm wood interior.
-
-#### Xak Tural (6 zones)
+#### Xak Tural (6 zones) -> Red desert frontier and electro-alloy ruins (7.12); Electro-Alloy Neon Megacity (8.5)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
@@ -604,88 +793,13 @@ Signature blocks:
 | 1270 | `1270_x6fd` | Recollection | `etheirys:source` | stoneWall 74%, lightFixture 20%, sailCloth 6% | 63 | 0 |
 | 1300 | `1300_x6ff` | The Windward Wilds | `etheirys:source` | cliffRock 71%, stoneWall 15%, foliage 11% | 101 | 0 |
 
-Signature blocks:
-- **Shaaloani red desert rock and scrub**: red sandstone mesas, dry brush, frontier timber.
-- **Heritage Found electrope ruins**: dark stone with cyan electrope inlays, glowing lines.
-- **Solution Nine electrope and neon alloy** (64% `stoneWall`, 1,992 lights): dark alloy panels with saturated cyan, magenta and violet emissive strips, glass floors, holographic-looking panels.
-- **Everkeep dark alloy**: massive dark metal and stone walls (Summit of Everkeep 96% `stoneWall`).
-- **Recollection**: pale memory-space stone, lights (20% `lightFixture`).
-- **The Windward Wilds**: pale wind-carved rock (71% `cliffRock`), crystal.
-
-#### Unlost World (2 zones)
+#### Unlost World (2 zones) -> Golden-Glass Memory Plaza (8.5)
 
 | ID | Export folder | Place | Dimension | Top exported materials (placed structures) | Lights | Aetherytes |
 |---:|---|---|---|---|---:|---:|
 | 1192 | `1192_x6f3` | Living Memory | `etheirys:cosmos` | stoneWall 83%, woodTimber 7%, foliage 7% | 955 | 3 |
 | 1295 | `1295_x6fe` | The Ageless Necropolis | `etheirys:cosmos` | stoneWall 99%, lightFixture 1%, roadCobble 0% | 355 | 0 |
 
-Signature blocks:
-- **Living Memory golden glass** (83% `stoneWall`): translucent warm gold glass blocks and walls, glowing softly.
-- **Living Memory polished pale stone and gold trim**.
-- **Meso Terminal panels**: smooth white and gold panels with light lines.
-- **The Ageless Necropolis**: pale stone, gold inlay, lights (99% `stoneWall`).
+### Coverage
 
----
-## 4. Builder integration hook
-
-The builder already has the two lookup points a custom palette needs:
-
-1. `materialToBlocks(mat, pal, isLimsa, wx, wz)` in `src/export-voxelizer.mjs` maps each of the 20 `MaterialClass` values to vanilla blocks.
-2. `getRegionPalette(regionName, dimensionId)` picks the region terrain palette (`REGION_PALETTES`, `DEFAULT_PALETTE`, `SPECIAL_PALETTE`, and `LIMSA_CITY` for zones 128 and 129).
-
-Once custom block IDs exist, the plan is a small override table keyed by **material class + region** (and optionally zone ID or dimension), checked before the vanilla mapping:
-
-```js
-// Illustrative only: IDs are placeholders until the asset pack names its blocks.
-const CUSTOM_BLOCKS = {
-  // [MaterialClass, region or "*"] -> block id
-  "metalIron|*":            "etheirys:weathered_steel",        // today: minecraft:iron_block
-  "lightFixture|*":         "etheirys:warm_lantern",           // today: minecraft:shroomlight
-  "crystalAether|*":        "etheirys:aetheryte_crystal",      // today: sea_lantern / amethyst
-  "stoneWall|La Noscea":    "etheirys:lominsan_whitewash",
-  "stoneWall|Thanalan":     "etheirys:uldahn_sandstone",
-  "stoneWall|Coerthas":     "etheirys:ishgardian_grey_ashlar",
-  "marbleQuartz|The Northern Empty": "etheirys:sharlayan_marble",
-  "stoneWall|Xak Tural":    "etheirys:electrope_alloy",
-  "stoneWall|Unlost World": "etheirys:living_memory_gold_glass",
-  "shipHull|*":             "etheirys:weathered_ship_timber",
-  "interiorFloor|*":        "etheirys:warm_interior_floor",
-};
-```
-
-- Lookup order: zone override, then region override, then `*` default, then the current vanilla mapping. With no custom pack installed, worlds build exactly as they do now.
-- Walkway bracing is a placement rule rather than a class: plank surfaces tagged as walkways/bridges get steel strap blocks or a braced-plank block along edges and joints, instead of solid metal.
-- Clean vs. extracted: the override can carry both IDs, and the builder picks the clean variant for hand-built and salvaged structures (ships, walkways, old masonry) and the extracted variant where the source is industrial (Garlean plating, quarried blocks), if the asset pack provides both.
-- Lights: `lightToBlock()` can map warm lights to lit redstone lamps or custom lanterns and torches, and cool lights to crystal or ceruleum lamps, replacing shroomlight and glowstone.
-- Bedrock custom blocks need a behavior/resource pack in the `.mcworld`; Java needs the mod or resource pack. The IDs should match across both so the same palette table works for crossplay.
-
----
-
-## 5. First citizen hub and core systems (answering Claude)
-
-**First citizen hub: Limsa Lominsa.** Start with **Limsa Lominsa Upper Decks (128)** and **Lower Decks (129)**, plus **Middle La Noscea (134)** as the surrounding countryside. The interiors that belong to that hub are the **Mizzenmast Inn (177)**, which holds the Drowning Wench, and the **Maelstrom Barracks (536)**; the Rogue's Guild and Fisherman's Guild are inside the Limsa decks. Limsa is the most-walked and most-reviewed part of the world so far, and it exercises almost every shared material: whitewashed masonry, limestone sea stacks, plank-and-steel walkways, ships, docks, lanterns and warm interiors.
-
-**Core systems the world side needs:**
-
-- **Aetheryte, zone-line and cross-dimension travel:** 190 aetherytes across 64 zones, zone-line portals between zones, and gateways between the four dimensions (`etheirys:source`, `etheirys:first`, `etheirys:special`, `etheirys:cosmos`).
-- **Full 1:1 vertical height with no skybox ceiling:** custom dimensions spanning -512..512, true vertical scale kept even if Bedrock achievements are lost, and FFXIV skyboxes stripped so flight to the Moon works.
-- **Maritime, dock and ship support:** deep oceans (about 40 blocks to the seabed), docks at different heights (the Fisherman's Guild dock sits lower, the Rhotano Sea a few yalms below it), ships as structures, and later boats and ships as travel.
-- **Regional resource and work-based crafting:** tie Claude's value-conserving, work-based crafting and clean-vs-extracted goods to regional resources, for example Copperbell ore in Western Thanalan, Lominsan limestone, salvage and ship timber, Thanalan sandstone and brass, Shroud timber, Coerthas stone, and Garlean steel and ceruleum.
-- **Lighting:** placed from the 48,337 exported light sources, using redstone lamps, torches and lanterns rather than shroomlights.
-- **Citizens and housing:** housing wards already in the atlas (Mist, The Lavender Beds, The Goblet, Shirogane, Empyreum) are natural later homes for citizens.
-
----
-
-## 6. Coverage check
-
-| Expansion | Zones |
-|---|---:|
-| A Realm Reborn | 51 |
-| Heavensward | 21 |
-| Stormblood | 24 |
-| Shadowbringers | 17 |
-| Endwalker | 21 |
-| Dawntrail | 14 |
-| **Total** | **148** |
-
-Every zone in `atlas_layout.json` appears exactly once in section 3, matched to the material audit by territory ID (10 export folders use a different suffix than the atlas folder name, such as `136_s1h1` vs `136_s1h1_test`; the IDs agree).
+All **148** atlas zones are listed above exactly once: A Realm Reborn 51, Heavensward 21, Stormblood 24, Shadowbringers 17, Endwalker 21, Dawntrail 14. By dimension: `etheirys:source` 111, `etheirys:first` 14, `etheirys:special` 13, `etheirys:cosmos` 10.

@@ -109,7 +109,7 @@ Pass `--world-source <dir>` / `--atlas-data <dir>` or set `ETHEIRYS_WORLD_SOURCE
 
 ## Docs
 
-- [`docs/materials-wishlist.md`](docs/materials-wishlist.md): region-by-region blocks and textures vanilla Minecraft and Create lack, across all 148 atlas zones, for custom asset generation and builder palette overrides.
+- [`docs/materials-wishlist.md`](docs/materials-wishlist.md): neutral-terminology catalog of blocks, textures, custom lighting fixtures, megastructure materials and core systems beyond vanilla Minecraft and Create, covering every realm and biome, with the internal 148-zone builder mapping in an appendix.
 
 ## Tests
 
