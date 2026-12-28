@@ -38,7 +38,7 @@ Across the 148 exported zones, 45.1% of placed structures are tagged with the ex
 
 Clean and extracted are **both economic and visual**. The economy records which one a good is, and the texture shows it.
 
-**Authentication:** goods are authenticated in-game by **assayer / customs NPCs**, modeled on port customs offices. An assayer inspects a good and certifies it as clean (hand-worked, salvaged, repaired, weathered) or extracted (industrial, stripped, machine-cut). The visual tells below let players and NPCs read the difference at a glance, but the certification itself comes from the NPC.
+**Authentication:** goods are authenticated in-game by **regional assayer / authentication NPCs** fitting each culture's own social structures—for example, port customs offices in coastal cities, guild assayers or market stewards in trade hubs, wardens or temple elders in traditional communities, and local clerks or arbiters elsewhere. An authenticator inspects a good and certifies it as clean (hand-worked, salvaged, repaired, weathered) or extracted (industrial, stripped, machine-cut). The visual tells below let players and NPCs read the difference at a glance, while the certification itself comes through each culture's local authority.
 
 | | Clean | Extracted |
 |---|---|---|
@@ -415,7 +415,7 @@ Each megastructure gets its own material set so it reads as a distinct landmark 
 
 - **Martial systems**: weapons, armour, combat skills and training spaces (arenas, barracks, guild halls).
 - **Magickal systems**: spellcasting, crystals, wards, arcane materials and magical lighting.
-- **Trade systems**: markets, merchants, customs and assayer offices, clean vs. extracted certification, regional goods.
+- **Trade systems**: markets, merchants, regional assayers and culture-specific authentication authorities (port customs, guild stewards, local elders, etc.), clean vs. extracted certification, regional goods.
 - **Gathering systems**: mining, logging, harvesting and fishing, tied to regional resources, with work and energy costs conserved.
 - **Multi-dimension and waypoint travel**: waypoint crystals, local transit shards, zone passages and gateways between realms and dimensions.
 - **Full vertical height without a skybox ceiling**: custom dimensions spanning -512..512, true 1:1 vertical scale, skyboxes stripped so flight into space is possible.
