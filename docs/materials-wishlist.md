@@ -412,8 +412,8 @@ Each megastructure gets its own material set so it reads as a distinct landmark 
 - **Trade systems**: markets, merchants, regional provenance authentication fitting each culture's social structures, legitimate trade vs. fences/unregulated channels for extracted goods, regional goods.
 - **Gathering systems**: mining, logging, harvesting and fishing, tied to regional resources, with work and energy costs conserved.
 - **Multi-dimension and waypoint travel**: waypoint crystals, local transit shards, zone passages and gateways between realms and dimensions.
-- **Full vertical height without a skybox ceiling**: custom dimensions spanning -512..512, true 1:1 vertical scale, skyboxes stripped so flight into space is possible.
-- **Maritime and ship support**: deep oceans, docks at different heights, ships as structures, later boats and ships as travel.
+- **Ships, airships and mounted travel networks**: ocean-going ships moving between ports and docks at different heights across deep oceans; airships flying from airship landing to airship landing; and mounted waypoint travel networks carrying players along regional routes.
+- **Full vertical height without a skybox ceiling**: custom dimensions spanning -512..512, true 1:1 vertical scale, skyboxes stripped so airship travel and flight into space are possible.
 - **Player-selected starting hubs**: a character-creation flow at the very start places each player in the region or dimension they choose, so they can pursue whatever stories they want: coastal, alpine, desert, forest, eastern, tropical, crystalline, void, cosmic and more. Every realm therefore needs its full material, lighting and interior set, not just one city.
 - **Lighting placement**: fixtures placed from the exported light sources (48,337 across the exported zones), choosing style by region and warm vs. cool by light colour.
 - **Housing**: housing wards in several regions are natural later homes.
