@@ -34,7 +34,7 @@ export const BEDROCK_BLOCK_IDS = new Set([
   "oak_log", "oak_planks", "spruce_log", "spruce_planks", "dark_oak_log", "dark_oak_planks", "birch_log", "birch_planks",
   "jungle_log", "jungle_planks", "oak_fence", "oak_leaves", "spruce_leaves", "jungle_leaves", "dark_oak_leaves",
   "amethyst_block", "quartz_block", "smooth_quartz", "quartz_bricks", "quartz_pillar",
-  "sea_lantern", "lantern", "soul_lantern", "glowstone", "shroomlight", "beacon", "end_rod",
+  "sea_lantern", "lantern", "soul_lantern", "glowstone", "shroomlight", "lit_redstone_lamp", "torch", "beacon", "end_rod",
   "blackstone", "polished_blackstone", "polished_blackstone_bricks", "gilded_blackstone",
   "obsidian", "crying_obsidian", "basalt", "smooth_basalt",
   "glass", "tinted_glass", "purple_stained_glass", "blue_stained_glass", "light_blue_stained_glass",
@@ -503,7 +503,7 @@ const HUB_BUILDERS = {
     for (const [x, z, h, cap] of [[-11, -9, 9, "red_mushroom_block"], [10, -11, 11, "brown_mushroom_block"], [-12, 10, 8, "brown_mushroom_block"], [12, 9, 10, "red_mushroom_block"]]) {
       b.column(x, z, 1, h, "brown_mushroom_block");
       b.fill(x - 3, h + 1, z - 3, x + 3, h + 1, z + 3, cap);
-      b.set(x, h + 2, z, "shroomlight");
+      b.set(x, h + 2, z, "lit_redstone_lamp");
     }
     for (const [x, z] of [[-5, -16], [6, 16], [17, -3], [-17, 2]]) {
       b.column(x, z, 1, 7, "oak_log");

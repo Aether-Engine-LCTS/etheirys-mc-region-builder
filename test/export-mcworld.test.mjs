@@ -101,12 +101,12 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
     assert.ok(limsaRoof.surface === "minecraft:prismarine" || limsaRoof.surface === "minecraft:dark_prismarine");
     assert.equal(materialToBlocks(MATERIAL.GLASS_WINDOW, laNoscea, true, 10, 20).surface, "minecraft:glass");
     assert.equal(materialToBlocks(MATERIAL.FOLIAGE, laNoscea, true, 10, 20).surface, "minecraft:oak_leaves");
-    assert.equal(materialToBlocks(MATERIAL.LIGHT_FIXTURE, laNoscea, true, 10, 20).surface, "minecraft:shroomlight");
+    assert.equal(materialToBlocks(MATERIAL.LIGHT_FIXTURE, laNoscea, true, 10, 20).surface, "minecraft:lit_redstone_lamp");
     assert.equal(materialToBlocks(MATERIAL.TERRAIN_DEFAULT, laNoscea, true, 10, 20), null);
 
     assert.equal(lightToBlock({ color: [80, 180, 255], intensity: 1.2, range: 10 }), "minecraft:sea_lantern");
-    assert.equal(lightToBlock({ color: [255, 190, 120], intensity: 1.0, range: 8 }), "minecraft:shroomlight");
-    assert.equal(lightToBlock({ color: [255, 220, 150], intensity: 2.5, range: 20 }), "minecraft:glowstone");
+    assert.equal(lightToBlock({ color: [255, 190, 120], intensity: 1.0, range: 8 }), "minecraft:torch");
+    assert.equal(lightToBlock({ color: [255, 220, 150], intensity: 2.5, range: 20 }), "minecraft:lit_redstone_lamp");
   });
 
   it("voxelizes a v3 5-layer zone with ship materials, deep 40-block ocean, and lights.json", () => {
@@ -202,7 +202,7 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
       assert.ok((res.blocks["minecraft:dark_oak_planks"] || 0) + (res.blocks["minecraft:spruce_planks"] || 0) >= 16);
       // Lights placed in hollow interior air!
       assert.equal(res.lightsPlaced, 2);
-      assert.equal(res.blocks["minecraft:shroomlight"], 1);
+      assert.equal(res.blocks["minecraft:lit_redstone_lamp"], 1);
       assert.equal(res.blocks["minecraft:sea_lantern"], 1);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -466,7 +466,7 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
       // Interior floor at y=64 is planks, ceiling at y=72 is prismarine, interior air at y=65..71 is open
       assert.ok(cap.getBlock(7, 64, 7) === "minecraft:oak_planks" || cap.getBlock(7, 64, 7) === "minecraft:spruce_planks");
       assert.equal(cap.getBlock(5, 68, 5), "minecraft:air", "Interior room cavity must stay open air");
-      assert.equal(cap.getBlock(7, 68, 7), "minecraft:shroomlight", "Interior light must still place in air");
+      assert.equal(cap.getBlock(7, 68, 7), "minecraft:lit_redstone_lamp", "Interior light must still place in air");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -534,6 +534,82 @@ describe("Bedrock 1.26.70 LevelDB & Export .mcworld Compiler", () => {
       for (let y = 66; y <= 80; y++) {
         assert.equal(cap.getBlock(42, y, 30), "minecraft:air", `Bridge underside must stay open at y=${y}`);
       }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+  it("builds elevated wooden walkways mostly from planks with iron edge bracing and supported torches", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "etheirys-walkways-"));
+    try {
+      const zdir = path.join(tmp, "128_s1t1");
+      fs.mkdirSync(zdir, { recursive: true });
+      const W = 32, D = 32, L = 3, n = W * D;
+      const f = new Float32Array(L * n).fill(Number.NaN);
+      const s = new Uint8Array(L * n), m = new Uint8Array(L * n);
+      for (let j = 0; j < D; j++) for (let i = 0; i < W; i++) {
+        const k = j * W + i;
+        let mat = 0;
+        if (i >= 2 && i <= 29 && j >= 3 && j <= 6) mat = MATERIAL.WOOD_TIMBER;
+        if (i >= 2 && i <= 29 && j >= 11 && j <= 14) mat = MATERIAL.MARBLE_QUARTZ;
+        if (i >= 2 && i <= 29 && j >= 19 && j <= 22) mat = MATERIAL.MARBLE_QUARTZ;
+        if (i >= 2 && i <= 15 && j >= 25 && j <= 30) mat = MATERIAL.SHIP_HULL;
+        if (mat) {
+          f[k] = 12; s[k] = SURFACE.STRUCTURE; m[k] = mat;
+          f[n + k] = 0; s[n + k] = SURFACE.TERRAIN; m[n + k] = MATERIAL.TERRAIN_DEFAULT;
+        } else {
+          f[k] = 0; s[k] = SURFACE.TERRAIN; m[k] = MATERIAL.TERRAIN_DEFAULT;
+        }
+      }
+      const writeGz = (name, a) => fs.writeFileSync(path.join(zdir, name), zlib.gzipSync(Buffer.from(a.buffer, a.byteOffset, a.byteLength)));
+      writeGz("heightmap.f32.gz", f.slice(0, n));
+      writeGz("surface.u8.gz", s.slice(0, n));
+      writeGz("material.u8.gz", m.slice(0, n));
+      writeGz("layers.f32.gz", f);
+      writeGz("layers-surface.u8.gz", s);
+      writeGz("layers-material.u8.gz", m);
+      fs.writeFileSync(path.join(zdir, "heightmap.json"), JSON.stringify({
+        file: "heightmap.f32.gz", surfaceFile: "surface.u8.gz", materialFile: "material.u8.gz",
+        layersFile: "layers.f32.gz", layersSurfaceFile: "layers-surface.u8.gz", layersMaterialFile: "layers-material.u8.gz",
+        originX: 0, originZ: 0, width: W, depth: D, layers: L,
+      }));
+      fs.writeFileSync(path.join(zdir, "structures.json"), JSON.stringify({ structures: [{
+        modelPath: "bg/ffxiv/sea_s1/twn/common/bgparts/s1t0_u2_bri01.mdl",
+        materialClass: "marbleQuartz", min: [2, 11, 19], max: [30, 13, 23],
+      }] }));
+      fs.writeFileSync(path.join(zdir, "lights.json"), JSON.stringify({ lights: [
+        { position: [24, 1, 28], color: [255, 200, 120], intensity: 1, range: 4 },
+        { position: [27, 5, 28], color: [255, 200, 120], intensity: 1, range: 4 },
+      ] }));
+      const cap = createBlockCapturer();
+      const zone = {
+        territoryId: 128, placeName: "Limsa Lominsa Upper Decks", folder: "128_s1t1", region: "La Noscea",
+        dimension: "etheirys:source", worldOriginX: 0, worldOriginZ: 0, bedrockYOffset: 64,
+        bedrockClipMinY: -512, bedrockClipMaxY: 512,
+      };
+      voxelizeZoneToBedrock(zone, tmp, cap.dbWriter, { fillOcean: false });
+      for (const start of [3, 19]) {
+        let planks = 0, iron = 0;
+        for (let i = 2; i <= 29; i++) for (let j = start; j < start + 4; j++) {
+          const b = cap.getBlock(i, 76, j);
+          if (b === "minecraft:iron_block") {
+            iron++;
+            assert.ok(j === start || j === start + 3, "Surface bracing stays on walkway edges");
+          } else {
+            assert.ok(b === "minecraft:oak_planks" || b === "minecraft:spruce_planks", `Unexpected walkway block ${b} at ${i},${j}`);
+            planks++;
+          }
+        }
+        assert.ok(iron > 0 && planks > iron * 3, `Expected mostly planks, got ${planks} planks and ${iron} iron`);
+        assert.equal(cap.getBlock(10, 70, start + 1), "minecraft:air");
+      }
+      for (let i = 2; i <= 29; i++) {
+        assert.ok(["minecraft:smooth_quartz", "minecraft:quartz_block", "minecraft:calcite"].includes(cap.getBlock(i, 76, 12)));
+      }
+      for (let i = 2; i <= 15; i++) {
+        assert.ok(["minecraft:dark_oak_planks", "minecraft:spruce_planks"].includes(cap.getBlock(i, 76, 27)));
+      }
+      assert.equal(cap.getBlock(24, 65, 28), "minecraft:torch");
+      assert.equal(cap.getBlock(27, 69, 28), "minecraft:lit_redstone_lamp");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

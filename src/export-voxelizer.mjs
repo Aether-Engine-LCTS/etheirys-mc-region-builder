@@ -7,7 +7,7 @@
 //   - True multi-layer 3D interiors (up to 8 stored layers from layers.f32.gz / layers-surface.u8.gz /
 //     layers-material.u8.gz): preserves multi-story interiors, ship decks + sails, arches, and bridges
 //     with hollow air headroom between floors instead of flattening to 2 layers.
-//   - LGB/SGB light source placement (lights.json): places warm shroomlight/glowstone and cool
+//   - LGB/SGB light source placement (lights.json): places warm lit redstone lamps/torches and cool
 //     sea_lantern light blocks in air at extracted world light positions without overwriting solids.
 //   - Deep oceans: default seabedDepth bumped from 8 to 40 blocks (baseDepthBelowSea = 48) with
 //     subtle deterministic seabed relief so the Rhotano Sea feels like a real ocean.
@@ -207,19 +207,19 @@ export function materialToBlocks(mat, pal, isLimsa, wx, wz) {
       return { surface: c, sub: pal.sub, deep: pal.deep, thin: false };
     }
     case MATERIAL.LIGHT_FIXTURE:
-      return { surface: "minecraft:shroomlight", sub: "minecraft:glowstone", deep: pal.deep, thin: true };
+      return { surface: "minecraft:lit_redstone_lamp", sub: "minecraft:lit_redstone_lamp", deep: pal.deep, thin: true };
     default:
       return null;
   }
 }
 
-/** Pick a stateless Bedrock light block for an extracted LGB/SGB light source. */
+/** Pick a Bedrock light block for an extracted LGB/SGB light source. */
 export function lightToBlock(light) {
   const [r = 255, g = 220, b = 180] = Array.isArray(light?.color) ? light.color : [255, 220, 180];
   if (b > r + 30) return "minecraft:sea_lantern";
   const range = Number(light?.range) || 0;
   const intensity = Number(light?.intensity) || 1;
-  return (range >= 14 || intensity >= 2.0) ? "minecraft:glowstone" : "minecraft:shroomlight";
+  return (range >= 14 || intensity >= 2.0) ? "minecraft:lit_redstone_lamp" : "minecraft:torch";
 }
 
 function getOrCreateSubChunk(chunkObj, sy) {
@@ -890,7 +890,119 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
     return false;
   };
 
+  // Wooden elevated walkways across all regions, plus named Limsa bridges whose old exports
+  // tagged them as white stone. Iron is a placeholder until custom steel is available.
+  const namedWalkways = [];
+  const structuresPath = path.join(zdir, "structures.json");
+  if (fs.existsSync(structuresPath)) {
+    try {
+      const data = JSON.parse(fs.readFileSync(structuresPath, "utf8").replace(/^\uFEFF/, ""));
+      for (const st of Array.isArray(data.structures) ? data.structures : []) {
+        const model = String(st?.modelPath || "").replace(/\\/g, "/").toLowerCase();
+        const base = model.slice(model.lastIndexOf("/") + 1);
+        if (!/_(?:brdg|bridg|brid|brig|bri|brge|brg|bridge|walkway|dck|dock|pier|sanbashi|hashi)(?=[0-9_.]|$)/.test(base)) continue;
+        const limsaBridge = isLimsa && /\/sea_s1\/twn\/.*\/s1t0_u\d+_(?:brdg|bri)\d+[a-z]*\.mdl$/.test(model);
+        if (!limsaBridge && st.materialClass !== "woodTimber") continue;
+        const { min, max } = st;
+        if (!Array.isArray(min) || !Array.isArray(max) || min.length < 3 || max.length < 3) continue;
+        if (![...min.slice(0, 3), ...max.slice(0, 3)].every(Number.isFinite)) continue;
+        if (min[0] > max[0] || min[1] > max[1] || min[2] > max[2]) continue;
+        namedWalkways.push({ min, max, limsaBridge });
+      }
+    } catch { /* optional structure metadata; geometric detection still applies */ }
+  }
+  const walkwayTiles = new Map();
+  for (const st of namedWalkways) {
+    const x0 = Math.max(0, Math.floor(st.min[0] - originX)), x1 = Math.min(W - 1, Math.floor(st.max[0] - originX));
+    const z0 = Math.max(0, Math.floor(st.min[2] - originZ)), z1 = Math.min(D - 1, Math.floor(st.max[2] - originZ));
+    if (x1 < x0 || z1 < z0) continue;
+    for (let tz = z0 >> 4; tz <= z1 >> 4; tz++) for (let tx = x0 >> 4; tx <= x1 >> 4; tx++) {
+      const key = tz * 65536 + tx;
+      if (!walkwayTiles.has(key)) walkwayTiles.set(key, []);
+      walkwayTiles.get(key).push(st);
+    }
+  }
+
+  const hasWalkwaySurface = (i, j, y) => {
+    if (i < 0 || j < 0 || i >= W || j >= D) return false;
+    const k = j * W + i;
+    const match = (s, h, m) => s && s !== SURFACE.WATER && Number.isFinite(h) &&
+      m !== MATERIAL.WATER && m !== MATERIAL.LAVA && m !== MATERIAL.FOLIAGE &&
+      Math.abs(toMc(h) - y) <= 1;
+    if (match(topS[k], top[k], topM ? topM[k] : 0)) return true;
+    if (layersF32 && layersS) {
+      for (let l = 1; l < storedLayers; l++) {
+        const idx = l * n + k;
+        if (match(layersS[idx], layersF32[idx], layersM ? layersM[idx] : 0)) return true;
+      }
+    }
+    return false;
+  };
+
+  const walkwayBlocks = (i, j, y, surfaceKind, mat, wx, wz, elevated) => {
+    if (surfaceKind !== SURFACE.STRUCTURE || !elevated) return null;
+    if (mat !== MATERIAL.WOOD_TIMBER && !(isLimsa && mat === MATERIAL.MARBLE_QUARTZ)) return null;
+    let named = null;
+    const tile = walkwayTiles.get((j >> 4) * 65536 + (i >> 4));
+    if (tile) {
+      const x = originX + i + 0.5, z = originZ + j + 0.5;
+      for (const st of tile) {
+        if (x < st.min[0] - 0.5 || x > st.max[0] + 0.5 || z < st.min[2] - 0.5 || z > st.max[2] + 0.5) continue;
+        if (y < toMc(st.min[1]) - 1 || y > toMc(st.max[1]) + 1) continue;
+        if ((mat === MATERIAL.WOOD_TIMBER) || st.limsaBridge) { named = st; break; }
+      }
+    }
+    if (mat !== MATERIAL.WOOD_TIMBER && !named) return null;
+
+    // Do not restyle covered interior floors.
+    const covered = (s, h) => s && s !== SURFACE.WATER && Number.isFinite(h) && toMc(h) > y && toMc(h) <= y + 4;
+    const k = j * W + i;
+    if (covered(topS[k], top[k])) return null;
+    if (layersF32 && layersS) {
+      for (let l = 1; l < storedLayers; l++) {
+        const idx = l * n + k;
+        if (covered(layersS[idx], layersF32[idx])) return null;
+      }
+    }
+
+    const reach = (di, dj, limit) => {
+      let d = 0;
+      while (d < limit && hasWalkwaySurface(i + di * (d + 1), j + dj * (d + 1), y)) d++;
+      return d;
+    };
+    let best = null;
+    for (const alongX of [true, false]) {
+      const cp = alongX ? reach(0, 1, 8) : reach(1, 0, 8);
+      const cn = alongX ? reach(0, -1, 8) : reach(-1, 0, 8);
+      const width = cp + cn + 1;
+      if (width < 2 || width > 8) continue;
+      const lp = alongX ? reach(1, 0, 4) : reach(0, 1, 4);
+      const ln = alongX ? reach(-1, 0, 4) : reach(0, -1, 4);
+      if (lp + ln + 1 < 5) continue;
+      const score = lp + ln - width;
+      if (!best || score > best.score) best = { alongX, edge: cp === 0 || cn === 0, score };
+    }
+    if (!best) return null;
+    const along = best.alongX ? wx : wz;
+    const joint = ((along % 4) + 4) % 4 === 0;
+    const plank = pick(["minecraft:spruce_planks", "minecraft:oak_planks"], Math.floor(wx / 4), Math.floor(wz / 4), 13);
+    return {
+      surface: best.edge && joint ? "minecraft:iron_block" : plank,
+      sub: best.edge && joint ? "minecraft:iron_block" : "minecraft:spruce_planks",
+      deep: "minecraft:spruce_planks",
+      thin: false,
+    };
+  };
+
   const counters = { solidBlocks: 0, waterColumns: 0, deckColumns: 0, multiLayerSlabs: 0, lightsPlaced: 0, wallSpansPlaced: 0, wallBlocksPlaced: 0, cliffFillColumns: 0 };
+
+  const narrowSpanForWalkway = (i, j, gy, k) => {
+    if (topS[k] !== SURFACE.STRUCTURE) return false;
+    if (gM[k] !== MATERIAL.WOOD_TIMBER && !(isLimsa && gM[k] === MATERIAL.MARBLE_QUARTZ)) return false;
+    // Only a ground-level column that is itself an elevated span qualifies.
+    const ref = seaMc !== null ? seaMc : baseMc;
+    return ref !== null && gy > ref + 3 && isNarrowBridgeOrArch(i, j, gy);
+  };
 
   const groundBlocks = (k, i, j, wx, wz) => {
     const mat = gM[k];
@@ -978,7 +1090,11 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
           counters.waterColumns++;
         } else {
           const gy = gY[k];
-          const gb = groundBlocks(k, i, j, wx, wz);
+          const groundWalkway = narrowSpanForWalkway(i, j, gy, k)
+            ? walkwayBlocks(i, j, gy, topS[k], gM[k], wx, wz, true) : null;
+          const gb = groundWalkway
+            ? { ...groundWalkway, steepWall: isLimsa ? LIMSA_CITY.wall : pal.cliff }
+            : groundBlocks(k, i, j, wx, wz);
           let lowestNb = gy;
           let touchesWater = false;
           for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
@@ -1037,8 +1153,8 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
               const ly = toMc(lyRaw);
               if (ly <= prevY + 1) continue; // same surface or already solid ground
               const lMat = l === 0 ? (topM ? topM[k] : 0) : (layersM ? layersM[idx] : 0);
-              const lb = layerBlock(ls, lMat, wx, wz);
               const gap = ly - prevY;
+              const lb = walkwayBlocks(i, j, ly, ls, lMat, wx, wz, gap >= 3) || layerBlock(ls, lMat, wx, wz);
               put(ly, lb.surface);
               if (!lb.thin && !THIN_MATERIALS.has(lMat)) {
                 if (gap >= 5) {
@@ -1051,7 +1167,7 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
             }
           } else if (dY[k] !== NO_DECK) {
             const dy = dY[k];
-            const lb = layerBlock(dS[k], dM[k], wx, wz);
+            const lb = walkwayBlocks(i, j, dy, dS[k], dM[k], wx, wz, dy - gy >= 3) || layerBlock(dS[k], dM[k], wx, wz);
             put(dy, lb.surface);
             if (!lb.thin) {
               put(dy - 1, lb.sub);
@@ -1116,7 +1232,21 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
           const wy = lt.wy + dy;
           if (wy < minY || wy >= maxY) continue;
           if (getBlockInChunk(chunkObj, lx, wy, lz, minY, maxY) === 0) {
-            setBlockInChunk(chunkObj, lx, wy, lz, lt.block, minY, maxY, stats);
+            let block = lt.block;
+            if (block === "minecraft:torch") {
+              // Torches need a solid floor; unsupported or ceiling lights become lit lamps.
+              const below = wy - 1;
+              let support = "minecraft:air";
+              if (below >= minY) {
+                const sc = chunkObj.subChunks.get(below >> 4);
+                if (sc) support = sc.palette[sc.blocks[(lx << 8) | (lz << 4) | (below & 15)]];
+              }
+              if (["minecraft:air", "minecraft:water", "minecraft:lava", "minecraft:torch",
+                   "minecraft:glass", "minecraft:oak_leaves"].includes(support)) {
+                block = "minecraft:lit_redstone_lamp";
+              }
+            }
+            setBlockInChunk(chunkObj, lx, wy, lz, block, minY, maxY, stats);
             counters.lightsPlaced++;
             break;
           }

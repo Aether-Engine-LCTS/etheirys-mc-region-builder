@@ -479,7 +479,7 @@ The builder already has the two lookup points a custom palette needs:
 | 16 | `crystalAether` | sea lantern / amethyst | waypoint and aspected crystal |
 | 17 | `interiorFloor` | oak / spruce planks (+ polished andesite) | warm interior floors, tile, tatami |
 | 18 | `roadCobble` | cobblestone / stone bricks / andesite | paved streets per city |
-| 19 | `lightFixture` | shroomlight / glowstone | custom fixtures (section 5); redstone lamps, torches, lanterns as stand-ins |
+| 19 | `lightFixture` | lit redstone lamp | custom fixtures (section 5); redstone lamps, torches, lanterns as stand-ins |
 
 Once custom block IDs exist, a small override table keyed by **material class + region or style** (optionally zone ID, dimension or megastructure tag) is checked before the vanilla mapping:
 
@@ -503,9 +503,9 @@ const CUSTOM_BLOCKS = {
 ```
 
 - Lookup order: zone or megastructure override, then region/style override, then `*` default, then the current vanilla mapping. Without the custom pack, worlds build exactly as now.
-- Walkway bracing is a placement rule: plank walkways and bridges get braced-plank or steel strap pieces along edges and joints, not solid metal.
+- Walkway bracing is a placement rule: plank walkways and bridges get braced-plank or steel strap pieces along edges and joints, not solid metal. The builder currently applies this to uncovered, elevated wooden walkways in every region and to named Limsa bridge models, using iron blocks at edge joints as steel placeholders.
 - Clean vs. extracted: handled by item/provenance metadata in the economy system rather than separate world-placement block textures.
-- Lights: `lightToBlock()` can map each exported light to the regional fixture, with lit redstone lamps, torches or lanterns as stand-ins, replacing shroomlight and glowstone.
+- Lights: `lightToBlock()` currently uses lit redstone lamps for strong warm lights and torches for smaller warm lights (lit redstone lamps when a torch has no floor support). It can later map each exported light to the regional fixture.
 - The mapping from neutral style labels to zones and regions is in the appendix.
 
 ---
