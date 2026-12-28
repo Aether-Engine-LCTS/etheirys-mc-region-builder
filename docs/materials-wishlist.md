@@ -499,6 +499,7 @@ const CUSTOM_BLOCKS = {
 ## Builder Mapping Appendix (internal)
 
 This appendix is for our own builder. It maps the neutral labels in the main catalog to the 148 exported zones in `etheirys-atlas-data/data/atlas_layout.json`, with the material audit of the current expansion exports. Territory IDs, export folders, place names, regions, expansions and dimensions are kept exactly as exported.
+
 Notes:
 
 - The abyssal void realm (the Thirteenth, `etheirys:thirteenth` in `dimensions.json`) is planned and reached by gateways in `gateways.json`, but none of the 148 exported zones belongs to it yet.
