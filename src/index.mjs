@@ -90,3 +90,5 @@ export {
   buildEmbeddedResourcePack,
   compileEtheirysMcworld,
 } from "./mcworld-compiler.mjs";
+
+export { compileExportJavaWorld, toJavaBlock, JAVA_EXPORT_DATA_VERSION } from "./export-java.mjs";

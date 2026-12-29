@@ -103,6 +103,25 @@ node src/cli.mjs build-region \
   --out out/copperbell-region
 ```
 
+### 5. Build a Java World from Detailed Zone Exports
+
+```bash
+node src/export-java.mjs \
+  --layout ../etheirys-atlas-data/data/atlas_layout.json \
+  --exports /path/to/unpacked-exports \
+  --out ./Etheirys-Java
+```
+
+This uses the same multi-layer voxelizer as the Bedrock `.mcworld` compiler, including interiors, walls, materials and lighting, and writes a Minecraft Java 1.21.1 (NeoForge-compatible target) world. Newer Java versions can upgrade the save when opening it. Copy the output folder into `saves/`, or use it as the server world directory.
+
+- Repeat `--exports <dir>` to combine separately unpacked expansion exports. Each directory may contain `zones/` or contain the zone folders directly.
+- Add `--zones 128,129` to build selected territory IDs. By default, all 148 atlas zones are built. Missing zone exports stop the build.
+- By default, the world uses Java's full vertical range (`-2032..2031`) and the atlas Java offsets. Add `--aligned` for the same `-512..511` coordinates as tall Bedrock dimensions; zones taller than this range are clipped at its boundaries.
+- The Source is stored in `minecraft:overworld`. Add `--custom-source` to store it in `etheirys:source`, with every realm in its own custom dimension.
+- The output must be a new or empty directory; existing worlds are never overwritten.
+
+The embedded datapack defines void dimensions and places newly joined players at a landing point. Players can use `/trigger etheirys_zone set 0` to display a clickable list of all built zones, or `/trigger etheirys_zone set <territory id>` to travel directly. Zone IDs and landing coordinates are also listed in `etheirys-export.json` in the world folder. Run `node src/export-java.mjs --help` for all options.
+
 ### Custom Sibling Paths
 
 Pass `--world-source <dir>` / `--atlas-data <dir>` or set `ETHEIRYS_WORLD_SOURCE_DIR` / `ETHEIRYS_ATLAS_DATA_DIR`.

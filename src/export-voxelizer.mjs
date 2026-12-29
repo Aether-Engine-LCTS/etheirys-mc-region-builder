@@ -651,6 +651,7 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
   deckGap = 6,
   dockMaxAboveSea = 10,
   placeLights = true,
+  onChunk = null,
 } = {}) {
   const zdir = path.join(exportDir, zone.folder);
   const r = loadZoneRasters(zdir);
@@ -1256,6 +1257,12 @@ export function voxelizeZoneToBedrock(zone, exportDir, dbWriter, {
 
     for (const [cx, chunkObj] of strip.entries()) {
       if (chunkObj.subChunks.size === 0) continue;
+      if (onChunk) {
+        onChunk(cx, cz, chunkObj.subChunks);
+        for (const sc of chunkObj.subChunks.values()) if (sc.nonAir > 0) subChunksWritten++;
+        chunksWritten++;
+        continue;
+      }
       dbWriter.put(encodeChunkKey(cx, cz, dimId, CHUNK_TAG.Version), VERSION_40_BUF);
       dbWriter.put(encodeChunkKey(cx, cz, dimId, CHUNK_TAG.Data3D), encodeData3D(chunkObj.heightmap, pal.biome, sectionCount));
       for (const [sy, sc] of chunkObj.subChunks.entries()) {
