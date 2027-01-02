@@ -314,6 +314,11 @@ export function createLevelDatNbt({
       rainTime: nbt.int(0),
       thundering: nbt.byte(0),
       thunderTime: nbt.int(0),
+      DragonFight: nbt.compound({
+        NeedsStateScanning: nbt.byte(1),
+        DragonKilled: nbt.byte(0),
+        PreviouslyKilled: nbt.byte(0),
+      }),
       BorderCenterX: nbt.double(0),
       BorderCenterZ: nbt.double(0),
       BorderSize: nbt.double(59999968),
